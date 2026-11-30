@@ -147,6 +147,16 @@ impl WindowManager {
 
         let should_manage = event.window().should_manage(Some(event), &mut rule_debug)?;
 
+        // A hidden column of the Scrolling layout is still cloaked when it is given focus, and it
+        // is its focus change that scrolls the strip to it.
+        let should_manage = should_manage
+            || (matches!(event, WindowManagerEvent::FocusChange(..))
+                && self
+                    .monitors()
+                    .iter()
+                    .filter_map(|monitor| monitor.focused_workspace())
+                    .any(|workspace| workspace.has_hidden_scrolling_column(event.window().hwnd)));
+
         // All event handlers below this point should only be processed if the event is
         // related to a window that should be managed by the WindowManager.
         if !should_manage {
