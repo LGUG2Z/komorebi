@@ -245,6 +245,26 @@ impl Workspace {
         matches!(self.layout, Layout::Default(DefaultLayout::Scrolling))
     }
 
+    /// Whether a window is a column that is hidden where it rests, out of view past an edge with
+    /// another monitor next to it.
+    ///
+    /// Nothing is while a monocle container is on, which keeps every column hidden.
+    pub(crate) fn has_hidden_scrolling_column(&self, hwnd: isize) -> bool {
+        if !self.is_scrolling() || self.monocle_container.is_some() {
+            return false;
+        }
+
+        let hidden = crate::HIDDEN_HWNDS.lock();
+
+        self.containers().iter().any(|container| {
+            should_restore_when_placed(
+                hwnd,
+                container.focused_window().map(|window| window.hwnd),
+                &hidden,
+            )
+        })
+    }
+
     fn scrolling_ids(&self) -> Vec<String> {
         self.containers()
             .iter()
@@ -1118,6 +1138,35 @@ mod tests {
 
             assert!(workspace.toggle_scrolling_column_stack().unwrap());
         }
+    }
+
+    #[test]
+    fn a_column_that_rests_hidden_is_told_from_whatever_else_is_hidden() {
+        // handles of their own, since the list of what is hidden is shared with every test
+        let mut workspace = workspace_from(2, 9101, 3);
+        let stack = workspace.containers_mut().get_mut(0).unwrap();
+        stack.add_window(Window::from(9104));
+        let front = stack.focused_window().unwrap().hwnd;
+        let back = if front == 9101 { 9104 } else { 9101 };
+
+        // the last column is out of view and hidden, and so is the tab at the back of the stack
+        HIDDEN_HWNDS.lock().extend([9103, back]);
+
+        assert!(workspace.has_hidden_scrolling_column(9103));
+        // the tab at the back is not a column at rest
+        assert!(!workspace.has_hidden_scrolling_column(back));
+        // a column that is showing has nothing to be scrolled to for
+        assert!(!workspace.has_hidden_scrolling_column(9102));
+        // nor has a window that the workspace does not have
+        assert!(!workspace.has_hidden_scrolling_column(9199));
+
+        // no other layout hides a container where it rests
+        workspace.layout = Layout::Default(DefaultLayout::BSP);
+        assert!(!workspace.has_hidden_scrolling_column(9103));
+
+        HIDDEN_HWNDS
+            .lock()
+            .retain(|hwnd| ![9103, back].contains(hwnd));
     }
 
     #[test]
