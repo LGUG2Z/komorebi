@@ -53,6 +53,9 @@ features = [
   "Win32_Devices",
   "Win32_Devices_Display",
   "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage", # custom: PROPVARIANT for window AppUserModelID
+  "Win32_System_Variant",               # custom: PropVariantToStringAlloc
+  "Win32_UI_Shell_PropertiesSystem",    # custom: SHGetPropertyStoreForWindow
   "Win32_UI_Shell_Common",           # for IObjectArray
   "Win32_Foundation",
   "Win32_Globalization",

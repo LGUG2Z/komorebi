@@ -21,7 +21,9 @@ use crate::Notification;
 use crate::NotificationEvent;
 use crate::REGEX_IDENTIFIERS;
 use crate::TRAY_AND_MULTI_WINDOW_IDENTIFIERS;
+use crate::UNMATCHED_WINDOWS_RULE;
 use crate::VirtualDesktopNotification;
+use crate::WORKSPACE_MATCHING_RULES;
 use crate::Window;
 use crate::border_manager;
 use crate::border_manager::BORDER_OFFSET;
@@ -35,6 +37,7 @@ use crate::state::State;
 use crate::transparency_manager;
 use crate::window::RuleDebug;
 use crate::window::should_act;
+use crate::window::should_act_with_aumid;
 use crate::window_manager::WindowManager;
 use crate::window_manager_event::WindowManagerEvent;
 use crate::windows_api::WindowsApi;
@@ -531,6 +534,23 @@ impl WindowManager {
                         }
                     }
 
+                    // custom: new windows that match no workspace rule go to the configured
+                    // workspace as floating windows
+                    if proceed
+                        && needs_reconciliation.is_none()
+                        && !matches!(event, WindowManagerEvent::Manage(_))
+                        && let Some((target_monitor_idx, target_workspace_idx)) =
+                            self.unmatched_windows_target(window)
+                    {
+                        self.send_window_to_unmatched_workspace(
+                            window,
+                            target_monitor_idx,
+                            target_workspace_idx,
+                        )?;
+
+                        proceed = false;
+                    }
+
                     if proceed {
                         let behaviour = self.window_management_behaviour(
                             focused_monitor_idx,
@@ -928,6 +948,119 @@ impl WindowManager {
             tracing::info!("processed: {}", event.window().to_string());
         } else {
             tracing::trace!("processed: {}", event.window().to_string());
+        }
+
+        Ok(())
+    }
+
+    /// custom: if `unmatched_windows_rule` is configured and this window matches no workspace
+    /// rule and no exception, returns the monitor/workspace index pair it should be sent to
+    fn unmatched_windows_target(&mut self, window: Window) -> Option<(usize, usize)> {
+        let workspace_name = {
+            let unmatched_windows_rule = UNMATCHED_WINDOWS_RULE.lock();
+            let rule = unmatched_windows_rule.as_ref()?;
+
+            let (Ok(title), Ok(exe_name), Ok(class), Ok(path)) =
+                (window.title(), window.exe(), window.class(), window.path())
+            else {
+                return None;
+            };
+
+            let regex_identifiers = REGEX_IDENTIFIERS.lock();
+
+            let workspace_rules = WORKSPACE_MATCHING_RULES
+                .lock()
+                .iter()
+                .map(|r| r.matching_rule.clone())
+                .collect::<Vec<_>>();
+
+            let aumid = window.app_user_model_id().ok();
+
+            if should_act_with_aumid(
+                &title,
+                &exe_name,
+                &class,
+                &path,
+                aumid.as_deref(),
+                &workspace_rules,
+                &regex_identifiers,
+            )
+            .is_some()
+            {
+                return None;
+            }
+
+            if let Some(exceptions) = &rule.exceptions
+                && should_act_with_aumid(
+                    &title,
+                    &exe_name,
+                    &class,
+                    &path,
+                    aumid.as_deref(),
+                    exceptions,
+                    &regex_identifiers,
+                )
+                .is_some()
+            {
+                return None;
+            }
+
+            rule.workspace.clone()
+        };
+
+        let target = self.monitor_workspace_index_by_name(&workspace_name);
+        if target.is_none() {
+            tracing::warn!(
+                "unmatched_windows_rule: there is no workspace named {}",
+                workspace_name
+            );
+        }
+
+        target
+    }
+
+    /// custom: adds a new window as a floating window on the given workspace, hiding it if that
+    /// workspace is not currently visible
+    fn send_window_to_unmatched_workspace(
+        &mut self,
+        mut window: Window,
+        target_monitor_idx: usize,
+        target_workspace_idx: usize,
+    ) -> eyre::Result<()> {
+        let focused_monitor_idx = self.focused_monitor_idx();
+
+        let target_monitor = self
+            .monitors_mut()
+            .get_mut(target_monitor_idx)
+            .ok_or_eyre("there is no monitor with that index")?;
+
+        let target_area = target_monitor.work_area_size;
+        let is_visible = target_monitor.focused_workspace_idx() == target_workspace_idx;
+
+        let target_workspace = target_monitor
+            .workspaces_mut()
+            .get_mut(target_workspace_idx)
+            .ok_or_eyre("there is no workspace with that index")?;
+
+        tracing::info!(
+            "unmatched_windows_rule: sending {} to monitor {}, workspace {} as floating",
+            window.title().unwrap_or_default(),
+            target_monitor_idx,
+            target_workspace_idx
+        );
+
+        window.center(&target_area, false)?;
+        target_workspace.floating_windows_mut().push_back(window);
+
+        if is_visible {
+            target_workspace.layer = WorkspaceLayer::Floating;
+
+            if target_monitor_idx == focused_monitor_idx {
+                self.update_focused_workspace(false, false)?;
+                window.focus(self.mouse_follows_focus)?;
+            }
+        } else {
+            window.hide();
         }
 
         Ok(())

@@ -27,6 +27,7 @@ use crate::SLOW_APPLICATION_COMPENSATION_TIME;
 use crate::SLOW_APPLICATION_IDENTIFIERS;
 use crate::TRANSPARENCY_BLACKLIST;
 use crate::TRAY_AND_MULTI_WINDOW_IDENTIFIERS;
+use crate::UNMATCHED_WINDOWS_RULE;
 use crate::WINDOW_HANDLING_BEHAVIOUR;
 use crate::WINDOWS_11;
 use crate::WORKSPACE_MATCHING_RULES;
@@ -482,6 +483,17 @@ pub enum AppSpecificConfigurationPath {
     Multiple(#[serde_as(as = "Vec<ResolvedPathBuf>")] Vec<PathBuf>),
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+/// (custom) Where to send new windows that don't match any workspace rule
+pub struct UnmatchedWindowsRule {
+    /// Name of the workspace that receives unmatched windows (they are added as floating windows)
+    pub workspace: String,
+    /// Applications that are never sent to this workspace and are handled normally
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Vec<MatchingRule>>,
+}
+
 #[serde_with::serde_as]
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -634,6 +646,9 @@ pub struct StaticConfig {
     /// Identify applications which should be managed as floating windows
     #[serde(skip_serializing_if = "Option::is_none")]
     pub floating_applications: Option<Vec<MatchingRule>>,
+    /// (custom) Send new windows that match no workspace rule to a named workspace as floating windows
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unmatched_windows_rule: Option<UnmatchedWindowsRule>,
     /// Identify border overflow applications
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_overflow_applications: Option<Vec<MatchingRule>>,
@@ -942,6 +957,7 @@ impl From<&WindowManager> for StaticConfig {
             global_work_area_offset: value.work_area_offset,
             ignore_rules: None,
             floating_applications: None,
+            unmatched_windows_rule: UNMATCHED_WINDOWS_RULE.lock().clone(),
             manage_rules: None,
             border_overflow_applications: None,
             tray_and_multi_window_applications: None,
@@ -1166,6 +1182,23 @@ impl StaticConfig {
             populate_rules(rules, &mut manage_identifiers, &mut regex_identifiers)?;
         }
 
+        {
+            let mut unmatched_windows_rule = UNMATCHED_WINDOWS_RULE.lock();
+            *unmatched_windows_rule = match &mut self.unmatched_windows_rule {
+                Some(rule) => {
+                    let mut exceptions = vec![];
+                    if let Some(rules) = &mut rule.exceptions {
+                        populate_rules(rules, &mut exceptions, &mut regex_identifiers)?;
+                    }
+
+                    Some(UnmatchedWindowsRule {
+                        workspace: rule.workspace.clone(),
+                        exceptions: Some(exceptions),
+                    })
+                }
+                None => None,
+            };
+        }
         if let Some(rules) = &mut self.object_name_change_applications {
             populate_rules(
                 rules,
@@ -1501,6 +1534,7 @@ impl StaticConfig {
                                 workspace_index: j,
                                 matching_rule: r.clone(),
                                 initial_only: false,
+                                workspace_name: Some(ws.name.clone()),
                             });
                         }
                     }
@@ -1512,6 +1546,7 @@ impl StaticConfig {
                                 workspace_index: j,
                                 matching_rule: r.clone(),
                                 initial_only: true,
+                                workspace_name: Some(ws.name.clone()),
                             });
                         }
                     }
@@ -1595,6 +1630,21 @@ impl StaticConfig {
         workspace_matching_rules.clear();
         drop(workspace_matching_rules);
 
+        // custom: workspaces can be moved between monitors at runtime, so configs are applied to
+        // the workspace with the same name wherever it is now, instead of by position
+        let existing_workspace_names: Vec<String> = wm
+            .monitors()
+            .iter()
+            .flat_map(|m| m.workspaces().iter().filter_map(|w| w.name.clone()))
+            .collect();
+        let restore_by_name = !existing_workspace_names.is_empty();
+        let all_workspace_configs: Vec<WorkspaceConfig> = value
+            .monitors
+            .iter()
+            .flatten()
+            .flat_map(|m| m.workspaces.iter().cloned())
+            .collect();
+
         let offset = wm.work_area_offset;
         for (i, monitor) in wm.monitors_mut().iter_mut().enumerate() {
             let preferred_config_idx = {
@@ -1628,7 +1678,19 @@ impl StaticConfig {
                     configs_used.push(used_config_idx);
                 }
 
-                monitor.ensure_workspace_count(monitor_config.workspaces.len());
+                if restore_by_name {
+                    // only create the workspaces of this monitor's config that don't exist yet
+                    for workspace_config in &monitor_config.workspaces {
+                        if !existing_workspace_names.contains(&workspace_config.name) {
+                            monitor.workspaces_mut().push_back(Workspace::default());
+                            if let Some(ws) = monitor.workspaces_mut().back_mut() {
+                                ws.name = Some(workspace_config.name.clone());
+                            }
+                        }
+                    }
+                } else {
+                    monitor.ensure_workspace_count(monitor_config.workspaces.len());
+                }
                 if monitor.work_area_offset.is_none() {
                     monitor.work_area_offset = monitor_config.work_area_offset;
                 }
@@ -1645,7 +1707,15 @@ impl StaticConfig {
                 monitor.update_workspaces_globals(offset);
 
                 for (j, ws) in monitor.workspaces_mut().iter_mut().enumerate() {
-                    if let Some(workspace_config) = monitor_config.workspaces.get(j) {
+                    let workspace_config = if restore_by_name {
+                        ws.name
+                            .as_ref()
+                            .and_then(|name| all_workspace_configs.iter().find(|c| &c.name == name))
+                    } else {
+                        monitor_config.workspaces.get(j)
+                    };
+
+                    if let Some(workspace_config) = workspace_config {
                         ws.load_static_config(workspace_config, value.layout_defaults.as_ref())?;
                     }
                 }
@@ -1669,6 +1739,7 @@ impl StaticConfig {
                                 workspace_index: j,
                                 matching_rule: r.clone(),
                                 initial_only: false,
+                                workspace_name: Some(ws.name.clone()),
                             });
                         }
                     }
@@ -1680,6 +1751,7 @@ impl StaticConfig {
                                 workspace_index: j,
                                 matching_rule: r.clone(),
                                 initial_only: true,
+                                workspace_name: Some(ws.name.clone()),
                             });
                         }
                     }
