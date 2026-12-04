@@ -660,8 +660,11 @@ impl WindowManager {
         }
     }
 
+    /// custom: returns the window, monitor and workspace of the foreground window when a rule
+    /// moved it away from the focused workspace (a window the user just opened), so that the
+    /// caller can make the focus follow it
     #[tracing::instrument(skip(self), level = "debug")]
-    pub fn enforce_workspace_rules(&mut self) -> eyre::Result<()> {
+    pub fn enforce_workspace_rules(&mut self) -> eyre::Result<Option<(Window, usize, usize)>> {
         self.resolve_named_workspace_rules();
 
         let mut to_move = vec![];
@@ -782,6 +785,22 @@ impl WindowManager {
 
         let mut should_update_focused_workspace = false;
 
+        // custom: the foreground window moved away from the focused workspace, if any
+        let foreground_hwnd = WindowsApi::foreground_window().ok();
+        let follow_focus = to_move
+            .iter()
+            .find(|op| {
+                Some(op.hwnd) == foreground_hwnd
+                    && op.is_origin(focused_monitor_idx, focused_workspace_idx)
+            })
+            .map(|op| {
+                (
+                    Window::from(op.hwnd),
+                    op.target_monitor_idx,
+                    op.target_workspace_idx,
+                )
+            });
+
         // Parse the operation and remove any windows that are not placed according to their rules
         for op in &to_move {
             let target_area = self
@@ -863,7 +882,7 @@ impl WindowManager {
             self.update_focused_workspace(false, false)?;
         }
 
-        Ok(())
+        Ok(follow_focus)
     }
 
     #[tracing::instrument(skip(self))]

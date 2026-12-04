@@ -298,7 +298,13 @@ impl WindowManager {
             _ => {}
         }
 
-        self.enforce_workspace_rules()?;
+        // custom: when a workspace rule moves away the window that was just opened (the
+        // foreground window), follow it to its workspace instead of leaving it hidden there
+        if let Some((window, target_monitor_idx, target_workspace_idx)) =
+            self.enforce_workspace_rules()?
+        {
+            self.follow_window_to_workspace(window, target_monitor_idx, target_workspace_idx)?;
+        }
 
         if matches!(event, WindowManagerEvent::MouseCapture(..)) {
             tracing::trace!(
@@ -1059,9 +1065,34 @@ impl WindowManager {
                 self.update_focused_workspace(false, false)?;
                 window.focus(self.mouse_follows_focus)?;
             }
+        } else if WindowsApi::foreground_window().ok() == Some(window.hwnd) {
+            // the user just opened it: follow it to its workspace
+            self.follow_window_to_workspace(window, target_monitor_idx, target_workspace_idx)?;
         } else {
             window.hide();
         }
+
+        Ok(())
+    }
+
+    /// custom: focuses the given monitor/workspace and the window in it, and records the
+    /// window's new location so that a later show/uncloak event does not reconcile it back
+    fn follow_window_to_workspace(
+        &mut self,
+        window: Window,
+        target_monitor_idx: usize,
+        target_workspace_idx: usize,
+    ) -> eyre::Result<()> {
+        tracing::info!(
+            "following {} to monitor {}, workspace {}",
+            window.title().unwrap_or_default(),
+            target_monitor_idx,
+            target_workspace_idx
+        );
+
+        self.perform_reconciliation(window, (target_monitor_idx, target_workspace_idx))?;
+        self.update_known_hwnds();
+        window.focus(self.mouse_follows_focus)?;
 
         Ok(())
     }
