@@ -73,6 +73,10 @@ pub struct WorkspaceMatchingRule {
     pub matching_rule: MatchingRule,
     /// Whether to apply the rule only when the application is initially launched
     pub initial_only: bool,
+    /// (custom) Name of the target workspace; when set, the rule follows that workspace if it is
+    /// moved to another monitor or position
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -151,7 +155,9 @@ impl ApplicationConfiguration {
     pub fn populate_default_matching_strategies(&mut self) {
         if self.identifier.matching_strategy.is_none() {
             match self.identifier.kind {
-                ApplicationIdentifier::Exe | ApplicationIdentifier::Path => {
+                ApplicationIdentifier::Exe
+                | ApplicationIdentifier::Path
+                | ApplicationIdentifier::AppUserModelId => {
                     self.identifier.matching_strategy = Option::from(MatchingStrategy::Equals);
                 }
                 ApplicationIdentifier::Class | ApplicationIdentifier::Title => {}

@@ -60,12 +60,14 @@ use crate::border_manager;
 use crate::border_manager::BORDER_OFFSET;
 use crate::border_manager::BORDER_WIDTH;
 use crate::container::Container;
+use crate::core::ApplicationIdentifier;
+use crate::core::config_generation::IdWithIdentifier;
 use crate::current_virtual_desktop;
 use crate::load_configuration;
 use crate::monitor::Monitor;
 use crate::ring::Ring;
 use crate::should_act;
-use crate::should_act_individual;
+use crate::should_act_individual_with_aumid;
 use crate::state::State;
 use crate::static_config::StaticConfig;
 use crate::transparency_manager;
@@ -248,9 +250,78 @@ impl WindowManager {
 
             let offset = self.work_area_offset;
             let mouse_follows_focus = self.mouse_follows_focus;
+
+            // custom: when the configured workspaces have names, restore each one from the
+            // state workspace with the same name (wherever it was), so workspaces that were
+            // moved between monitors don't get their windows mixed up with other workspaces
+            let restore_by_name = self
+                .monitors()
+                .iter()
+                .any(|m| m.workspaces().iter().any(|w| w.name.is_some()));
+
+            let state_focused_workspace_name = state
+                .monitors
+                .elements()
+                .get(state.monitors.focused_idx())
+                .and_then(|m| m.workspaces().get(m.focused_workspace_idx()))
+                .and_then(|w| w.name.clone());
+
+            let mut focused_by_name = None;
+
             for (monitor_idx, monitor) in self.monitors_mut().iter_mut().enumerate() {
                 let mut focused_workspace = 0;
-                if let Some(state_monitor) = state.monitors.elements().get(monitor_idx) {
+                if restore_by_name {
+                    for (workspace_idx, workspace) in
+                        monitor.workspaces_mut().iter_mut().enumerate()
+                    {
+                        let Some(name) = workspace.name.clone() else {
+                            continue;
+                        };
+
+                        // if the state has several workspaces with this name, prefer one that
+                        // has windows over an empty duplicate
+                        let candidates = state
+                            .monitors
+                            .elements()
+                            .iter()
+                            .flat_map(|state_monitor| {
+                                state_monitor
+                                    .workspaces()
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, w)| w.name.as_ref() == Some(&name))
+                                    .map(move |(idx, w)| {
+                                        (state_monitor.focused_workspace_idx() == idx, w)
+                                    })
+                            })
+                            .collect::<Vec<_>>();
+                        let found = candidates
+                            .iter()
+                            .find(|(_, w)| !w.is_empty())
+                            .or_else(|| candidates.first())
+                            .copied();
+
+                        if let Some((was_focused, state_workspace)) = found {
+                            let container_padding = workspace.container_padding;
+                            let workspace_padding = workspace.workspace_padding;
+                            let layout_options = workspace.layout_options;
+
+                            *workspace = state_workspace.clone();
+
+                            workspace.container_padding = container_padding;
+                            workspace.workspace_padding = workspace_padding;
+                            workspace.layout_options = layout_options;
+
+                            if was_focused {
+                                focused_workspace = workspace_idx;
+                            }
+
+                            if state_focused_workspace_name.as_ref() == Some(&name) {
+                                focused_by_name = Some((monitor_idx, workspace_idx));
+                            }
+                        }
+                    }
+                } else if let Some(state_monitor) = state.monitors.elements().get(monitor_idx) {
                     monitor
                         .workspaces_mut()
                         .resize(state_monitor.workspaces().len(), Workspace::default());
@@ -303,13 +374,17 @@ impl WindowManager {
                 }
             }
 
-            let focused_monitor_idx = state.monitors.focused_idx();
-            let focused_workspace_idx = state
-                .monitors
-                .elements()
-                .get(focused_monitor_idx)
-                .map(|m| m.focused_workspace_idx())
-                .unwrap_or_default();
+            let (focused_monitor_idx, focused_workspace_idx) =
+                focused_by_name.unwrap_or_else(|| {
+                    let focused_monitor_idx = state.monitors.focused_idx();
+                    let focused_workspace_idx = state
+                        .monitors
+                        .elements()
+                        .get(focused_monitor_idx)
+                        .map(|m| m.focused_workspace_idx())
+                        .unwrap_or_default();
+                    (focused_monitor_idx, focused_workspace_idx)
+                });
 
             if let Err(error) = self.focus_monitor(focused_monitor_idx) {
                 tracing::warn!(
@@ -571,8 +646,35 @@ impl WindowManager {
         });
     }
 
+    /// custom: points rules that know their workspace's name at that workspace's current
+    /// monitor/index, so they keep working after workspaces are moved between monitors (or
+    /// restored from a dumped state in a different position than in the config)
+    fn resolve_named_workspace_rules(&self) {
+        let mut rules = WORKSPACE_MATCHING_RULES.lock();
+        for rule in rules.iter_mut() {
+            let Some(name) = &rule.workspace_name else {
+                continue;
+            };
+
+            'search: for (monitor_idx, monitor) in self.monitors().iter().enumerate() {
+                for (workspace_idx, workspace) in monitor.workspaces().iter().enumerate() {
+                    if workspace.name.as_ref() == Some(name) {
+                        rule.monitor_index = monitor_idx;
+                        rule.workspace_index = workspace_idx;
+                        break 'search;
+                    }
+                }
+            }
+        }
+    }
+
+    /// custom: returns the window, monitor and workspace of the foreground window when a rule
+    /// moved it away from the focused workspace (a window the user just opened), so that the
+    /// caller can make the focus follow it
     #[tracing::instrument(skip(self), level = "debug")]
-    pub fn enforce_workspace_rules(&mut self) -> eyre::Result<()> {
+    pub fn enforce_workspace_rules(&mut self) -> eyre::Result<Option<(Window, usize, usize)>> {
+        self.resolve_named_workspace_rules();
+
         let mut to_move = vec![];
 
         let focused_monitor_idx = self.focused_monitor_idx();
@@ -587,6 +689,17 @@ impl WindowManager {
         {
             let workspace_matching_rules = WORKSPACE_MATCHING_RULES.lock();
             let regex_identifiers = REGEX_IDENTIFIERS.lock();
+
+            // custom: only look up AppUserModelIDs when a rule actually uses them
+            let rules_use_aumid = workspace_matching_rules.iter().any(|rule| {
+                let is_aumid =
+                    |id: &IdWithIdentifier| id.kind == ApplicationIdentifier::AppUserModelId;
+                match &rule.matching_rule {
+                    MatchingRule::Simple(id) => is_aumid(id),
+                    MatchingRule::Composite(ids) => ids.iter().any(is_aumid),
+                }
+            });
+
             // Go through all the monitors and workspaces
             for (i, monitor) in self.monitors().iter().enumerate() {
                 for (j, workspace) in monitor.workspaces().iter().enumerate() {
@@ -598,27 +711,37 @@ impl WindowManager {
                         if let (Ok(exe_name), Ok(title), Ok(class), Ok(path)) =
                             (window.exe(), window.title(), window.class(), window.path())
                         {
+                            let aumid = if rules_use_aumid {
+                                window.app_user_model_id().ok()
+                            } else {
+                                None
+                            };
+
                             for rule in &*workspace_matching_rules {
                                 let matched = match &rule.matching_rule {
-                                    MatchingRule::Simple(r) => should_act_individual(
+                                    MatchingRule::Simple(r) => should_act_individual_with_aumid(
                                         &title,
                                         &exe_name,
                                         &class,
                                         &path,
+                                        aumid.as_deref(),
                                         r,
                                         &regex_identifiers,
                                     ),
                                     MatchingRule::Composite(r) => {
                                         let mut composite_results = vec![];
                                         for identifier in r {
-                                            composite_results.push(should_act_individual(
-                                                &title,
-                                                &exe_name,
-                                                &class,
-                                                &path,
-                                                identifier,
-                                                &regex_identifiers,
-                                            ));
+                                            composite_results.push(
+                                                should_act_individual_with_aumid(
+                                                    &title,
+                                                    &exe_name,
+                                                    &class,
+                                                    &path,
+                                                    aumid.as_deref(),
+                                                    identifier,
+                                                    &regex_identifiers,
+                                                ),
+                                            );
                                         }
 
                                         composite_results.iter().all(|&x| x)
@@ -669,6 +792,22 @@ impl WindowManager {
         to_move.retain(|op| !op.is_enforced());
 
         let mut should_update_focused_workspace = false;
+
+        // custom: the foreground window moved away from the focused workspace, if any
+        let foreground_hwnd = WindowsApi::foreground_window().ok();
+        let follow_focus = to_move
+            .iter()
+            .find(|op| {
+                Some(op.hwnd) == foreground_hwnd
+                    && op.is_origin(focused_monitor_idx, focused_workspace_idx)
+            })
+            .map(|op| {
+                (
+                    Window::from(op.hwnd),
+                    op.target_monitor_idx,
+                    op.target_workspace_idx,
+                )
+            });
 
         // Parse the operation and remove any windows that are not placed according to their rules
         for op in &to_move {
@@ -751,7 +890,7 @@ impl WindowManager {
             self.update_focused_workspace(false, false)?;
         }
 
-        Ok(())
+        Ok(follow_focus)
     }
 
     #[tracing::instrument(skip(self))]
@@ -1509,6 +1648,15 @@ impl WindowManager {
                         if !ignore_restore {
                             window.restore();
                         }
+                    }
+                }
+
+                // custom: floating windows on hidden workspaces (e.g. the ones sent there by
+                // `unmatched_windows_rule`) are cloaked too, and would otherwise stay invisible
+                // after komorebi stops
+                if !ignore_restore {
+                    for window in workspace.floating_windows() {
+                        window.restore();
                     }
                 }
             }

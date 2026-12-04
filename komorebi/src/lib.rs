@@ -175,6 +175,8 @@ lazy_static! {
         })
 
     ]));
+    // custom: workspace for windows that don't match any workspace rule
+    static ref UNMATCHED_WINDOWS_RULE: Arc<Mutex<Option<UnmatchedWindowsRule>>> = Arc::new(Mutex::new(None));
     static ref PERMAIGNORE_CLASSES: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![
         "Chrome_RenderWidgetHostHWND".to_string(),
     ]));

@@ -745,6 +745,37 @@ impl Window {
         path
     }
 
+    /// custom: the window's AppUserModelID (Chrome sets one per profile: "Chrome" for Default,
+    /// "Chrome.UserData.ProfileN" for "Profile N")
+    pub fn app_user_model_id(self) -> eyre::Result<String> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+        use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+        use windows::Win32::UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow;
+        use windows::core::GUID;
+
+        // PKEY_AppUserModel_ID
+        const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+            pid: 5,
+        };
+
+        unsafe {
+            let store: IPropertyStore =
+                SHGetPropertyStoreForWindow(HWND(self.hwnd as *mut core::ffi::c_void))?;
+            let mut value = store.GetValue(&PKEY_APP_USER_MODEL_ID)?;
+            let string = PropVariantToStringAlloc(&value);
+            let _ = PropVariantClear(&mut value);
+            let pwstr = string?;
+            let aumid = pwstr.to_string();
+            CoTaskMemFree(Some(pwstr.0 as *const core::ffi::c_void));
+            Ok(aumid?)
+        }
+    }
+
     pub fn exe(self) -> eyre::Result<String> {
         let (process_id, _) = WindowsApi::window_thread_process_id(self.hwnd);
         let handle = WindowsApi::process_handle(process_id)?;
@@ -1073,7 +1104,6 @@ fn window_is_eligible(
     false
 }
 
-#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub fn should_act(
     title: &str,
     exe_name: &str,
@@ -1082,15 +1112,38 @@ pub fn should_act(
     identifiers: &[MatchingRule],
     regex_identifiers: &HashMap<String, Regex>,
 ) -> Option<MatchingRule> {
+    should_act_with_aumid(
+        title,
+        exe_name,
+        class,
+        path,
+        None,
+        identifiers,
+        regex_identifiers,
+    )
+}
+
+/// custom: like `should_act`, but `AppUserModelId` rules can match when `aumid` is given
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
+pub fn should_act_with_aumid(
+    title: &str,
+    exe_name: &str,
+    class: &str,
+    path: &str,
+    aumid: Option<&str>,
+    identifiers: &[MatchingRule],
+    regex_identifiers: &HashMap<String, Regex>,
+) -> Option<MatchingRule> {
     let mut matching_rule = None;
     for rule in identifiers {
         match rule {
             MatchingRule::Simple(identifier) => {
-                if should_act_individual(
+                if should_act_individual_with_aumid(
                     title,
                     exe_name,
                     class,
                     path,
+                    aumid,
                     identifier,
                     regex_identifiers,
                 ) {
@@ -1100,11 +1153,12 @@ pub fn should_act(
             MatchingRule::Composite(identifiers) => {
                 let mut composite_results = vec![];
                 for identifier in identifiers {
-                    composite_results.push(should_act_individual(
+                    composite_results.push(should_act_individual_with_aumid(
                         title,
                         exe_name,
                         class,
                         path,
+                        aumid,
                         identifier,
                         regex_identifiers,
                     ));
@@ -1128,6 +1182,39 @@ pub fn should_act_individual(
     identifier: &IdWithIdentifier,
     regex_identifiers: &HashMap<String, Regex>,
 ) -> bool {
+    should_act_individual_with_aumid(
+        title,
+        exe_name,
+        class,
+        path,
+        None,
+        identifier,
+        regex_identifiers,
+    )
+}
+
+/// custom: like `should_act_individual`, but `AppUserModelId` identifiers are compared against
+/// `aumid` (and never match when it is not given)
+#[allow(clippy::too_many_lines)]
+pub fn should_act_individual_with_aumid(
+    title: &str,
+    exe_name: &str,
+    class: &str,
+    path: &str,
+    aumid: Option<&str>,
+    identifier: &IdWithIdentifier,
+    regex_identifiers: &HashMap<String, Regex>,
+) -> bool {
+    // the `Path` match arms below also handle `AppUserModelId`, comparing against this value
+    let path = if identifier.kind == ApplicationIdentifier::AppUserModelId {
+        match aumid {
+            Some(aumid) => aumid,
+            None => return false,
+        }
+    } else {
+        path
+    };
+
     let mut should_act = false;
 
     match identifier.matching_strategy {
@@ -1147,7 +1234,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if path.eq(&identifier.id) {
                     should_act = true;
                 }
@@ -1169,7 +1256,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if path.eq(&identifier.id) {
                     should_act = true;
                 }
@@ -1191,7 +1278,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if !path.eq(&identifier.id) {
                     should_act = true;
                 }
@@ -1213,7 +1300,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if path.starts_with(&identifier.id) {
                     should_act = true;
                 }
@@ -1235,7 +1322,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if !path.starts_with(&identifier.id) {
                     should_act = true;
                 }
@@ -1257,7 +1344,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if path.ends_with(&identifier.id) {
                     should_act = true;
                 }
@@ -1279,7 +1366,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if !path.ends_with(&identifier.id) {
                     should_act = true;
                 }
@@ -1301,7 +1388,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if path.contains(&identifier.id) {
                     should_act = true;
                 }
@@ -1323,7 +1410,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if !path.contains(&identifier.id) {
                     should_act = true;
                 }
@@ -1351,7 +1438,7 @@ pub fn should_act_individual(
                     should_act = true;
                 }
             }
-            ApplicationIdentifier::Path => {
+            ApplicationIdentifier::Path | ApplicationIdentifier::AppUserModelId => {
                 if let Some(re) = regex_identifiers.get(&identifier.id)
                     && re.is_match(path)
                 {
