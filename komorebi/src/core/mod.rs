@@ -119,6 +119,7 @@ pub enum SocketMessage {
     ToggleMonocleFocusBehaviour,
     MonocleFocusBehaviour(MonocleFocusBehaviour),
     UnmanagedWindowOperationBehaviour(OperationBehaviour),
+    NewWindowMonitorBehaviour(NewWindowMonitorBehaviour),
     // Current Workspace Commands
     ManageFocusedWindow,
     UnmanageFocusedWindow,
@@ -806,6 +807,21 @@ pub enum OperationBehaviour {
     Op,
     /// Ignore commands on temporarily unmanaged/floated windows
     NoOp,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Display, EnumString, ValueEnum,
+)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+/// The monitor on which a newly shown window is managed
+pub enum NewWindowMonitorBehaviour {
+    /// Manage the window on the monitor that Windows created it on
+    #[default]
+    Spawned,
+    /// Move the window to, and manage it on, the monitor that was focused when it appeared
+    Focused,
+    /// Move the window to, and manage it on, the monitor that the cursor is on when it appears
+    Cursor,
 }
 
 #[derive(

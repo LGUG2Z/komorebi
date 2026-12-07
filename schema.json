@@ -383,6 +383,18 @@
       ],
       "default": true
     },
+    "new_window_monitor_behaviour": {
+      "description": "Determine which monitor a newly shown window is managed on (workspace rules take precedence)",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NewWindowMonitorBehaviour"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": "Spawned"
+    },
     "object_name_change_applications": {
       "description": "Identify applications that send `EVENT_OBJECT_NAMECHANGE` on launch (very rare)",
       "type": [
@@ -3625,6 +3637,26 @@
           "description": "Do nothing if trying to move a window container in the direction of an adjacent monitor",
           "type": "string",
           "const": "NoOp"
+        }
+      ]
+    },
+    "NewWindowMonitorBehaviour": {
+      "description": "The monitor on which a newly shown window is managed",
+      "oneOf": [
+        {
+          "description": "Manage the window on the monitor that Windows created it on",
+          "type": "string",
+          "const": "Spawned"
+        },
+        {
+          "description": "Move the window to, and manage it on, the monitor that was focused when it appeared",
+          "type": "string",
+          "const": "Focused"
+        },
+        {
+          "description": "Move the window to, and manage it on, the monitor that the cursor is on when it appears",
+          "type": "string",
+          "const": "Cursor"
         }
       ]
     },

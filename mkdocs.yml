@@ -225,6 +225,7 @@ nav:
       - cli/cross-monitor-move-behaviour.md
       - cli/toggle-cross-monitor-move-behaviour.md
       - cli/unmanaged-window-operation-behaviour.md
+      - cli/new-window-monitor-behaviour.md
       - cli/session-float-rule.md
       - cli/session-float-rules.md
       - cli/clear-session-float-rules.md

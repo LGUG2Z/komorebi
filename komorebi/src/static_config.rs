@@ -61,6 +61,7 @@ use crate::core::LayoutDefaultEntry;
 use crate::core::LayoutOptions;
 use crate::core::MonocleFocusBehaviour;
 use crate::core::MoveBehaviour;
+use crate::core::NewWindowMonitorBehaviour;
 use crate::core::OperationBehaviour;
 use crate::core::Rect;
 use crate::core::SocketMessage;
@@ -545,6 +546,10 @@ pub struct StaticConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(extend("default" = OperationBehaviour::Op)))]
     pub unmanaged_window_operation_behaviour: Option<OperationBehaviour>,
+    /// Determine which monitor a newly shown window is managed on (workspace rules take precedence)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(extend("default" = NewWindowMonitorBehaviour::Spawned)))]
+    pub new_window_monitor_behaviour: Option<NewWindowMonitorBehaviour>,
     /// END OF LIFE FEATURE: Use https://github.com/LGUG2Z/masir instead
     #[deprecated(
         note = "End of life feature, use [masir](https://github.com/LGUG2Z/masir) instead"
@@ -902,6 +907,7 @@ impl From<&WindowManager> for StaticConfig {
             unmanaged_window_operation_behaviour: Option::from(
                 value.unmanaged_window_operation_behaviour,
             ),
+            new_window_monitor_behaviour: Option::from(value.new_window_monitor_behaviour),
             minimum_window_height: Some(window::MINIMUM_HEIGHT.load(Ordering::SeqCst)),
             minimum_window_width: Some(window::MINIMUM_WIDTH.load(Ordering::SeqCst)),
             #[allow(deprecated)]
@@ -1365,6 +1371,7 @@ impl StaticConfig {
             unmanaged_window_operation_behaviour: value
                 .unmanaged_window_operation_behaviour
                 .unwrap_or(OperationBehaviour::Op),
+            new_window_monitor_behaviour: value.new_window_monitor_behaviour.unwrap_or_default(),
             resize_delta: value.resize_delta.unwrap_or(DEFAULT_RESIZE_DELTA),
             #[allow(deprecated)]
             focus_follows_mouse: value.focus_follows_mouse,
@@ -1377,6 +1384,7 @@ impl StaticConfig {
             already_moved_window_handles: Arc::new(Mutex::new(HashSet::new())),
             uncloack_to_ignore: 0,
             known_hwnds: HashMap::new(),
+            new_window_monitor_handled: HashSet::new(),
         };
 
         #[allow(deprecated)]
@@ -1756,6 +1764,7 @@ impl StaticConfig {
         wm.unmanaged_window_operation_behaviour = value
             .unmanaged_window_operation_behaviour
             .unwrap_or_default();
+        wm.new_window_monitor_behaviour = value.new_window_monitor_behaviour.unwrap_or_default();
         wm.resize_delta = value.resize_delta.unwrap_or(DEFAULT_RESIZE_DELTA);
         wm.mouse_follows_focus = value
             .mouse_follows_focus
@@ -1981,6 +1990,26 @@ mod tests {
 
     use crate::StaticConfig;
     use crate::WorkspaceConfig;
+
+    #[test]
+    fn new_window_monitor_behaviour_defaults_to_spawned() {
+        let config: StaticConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(config.new_window_monitor_behaviour, None);
+        assert_eq!(
+            config.new_window_monitor_behaviour.unwrap_or_default(),
+            crate::NewWindowMonitorBehaviour::Spawned
+        );
+    }
+
+    #[test]
+    fn new_window_monitor_behaviour_parses() {
+        let config: StaticConfig =
+            serde_json::from_str(r#"{ "new_window_monitor_behaviour": "Cursor" }"#).unwrap();
+        assert_eq!(
+            config.new_window_monitor_behaviour,
+            Some(crate::NewWindowMonitorBehaviour::Cursor)
+        );
+    }
 
     #[test]
     #[ignore = "this fails on github actions due to rate limiting changes introduced in may 2025"]

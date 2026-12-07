@@ -15,6 +15,7 @@ use crate::MANAGE_IDENTIFIERS;
 use crate::MONITOR_INDEX_PREFERENCES;
 use crate::MonocleFocusBehaviour;
 use crate::MoveBehaviour;
+use crate::NewWindowMonitorBehaviour;
 use crate::OBJECT_NAME_CHANGE_ON_LAUNCH;
 use crate::OperationBehaviour;
 use crate::REMOVE_TITLEBARS;
@@ -64,6 +65,7 @@ pub struct State {
     pub cross_monitor_move_behaviour: MoveBehaviour,
     pub monocle_focus_behaviour: MonocleFocusBehaviour,
     pub unmanaged_window_operation_behaviour: OperationBehaviour,
+    pub new_window_monitor_behaviour: NewWindowMonitorBehaviour,
     pub work_area_offset: Option<Rect>,
     pub focus_follows_mouse: Option<FocusFollowsMouseImplementation>,
     pub mouse_follows_focus: bool,
@@ -100,6 +102,10 @@ impl State {
         }
 
         if self.unmanaged_window_operation_behaviour != new.unmanaged_window_operation_behaviour {
+            return true;
+        }
+
+        if self.new_window_monitor_behaviour != new.new_window_monitor_behaviour {
             return true;
         }
 
@@ -316,6 +322,7 @@ impl From<&WindowManager> for State {
             mouse_follows_focus: wm.mouse_follows_focus,
             has_pending_raise_op: wm.has_pending_raise_op,
             unmanaged_window_operation_behaviour: wm.unmanaged_window_operation_behaviour,
+            new_window_monitor_behaviour: wm.new_window_monitor_behaviour,
             virtual_desktop_id: wm.virtual_desktop_id.clone(),
         }
     }

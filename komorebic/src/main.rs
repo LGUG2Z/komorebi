@@ -55,6 +55,7 @@ use komorebi_client::DefaultLayout;
 use komorebi_client::FocusFollowsMouseImplementation;
 use komorebi_client::HidingBehaviour;
 use komorebi_client::MoveBehaviour;
+use komorebi_client::NewWindowMonitorBehaviour;
 use komorebi_client::OperationBehaviour;
 use komorebi_client::OperationDirection;
 use komorebi_client::PanDirection;
@@ -134,6 +135,12 @@ impl From<BooleanState> for bool {
             BooleanState::Disable => false,
         }
     }
+}
+
+#[derive(clap::Parser)]
+pub struct NewWindowMonitorBehaviourArgs {
+    #[clap(value_enum)]
+    new_window_monitor_behaviour: NewWindowMonitorBehaviour,
 }
 
 macro_rules! gen_enum_subcommand_args {
@@ -1484,6 +1491,9 @@ enum SubCommand {
     /// Set the operation behaviour when the focused window is not managed
     #[clap(arg_required_else_help = true)]
     UnmanagedWindowOperationBehaviour(UnmanagedWindowOperationBehaviour),
+    /// Set the monitor on which newly shown windows are managed
+    #[clap(arg_required_else_help = true)]
+    NewWindowMonitorBehaviour(NewWindowMonitorBehaviourArgs),
     /// Add a rule to float the foreground window for the rest of this session
     SessionFloatRule,
     /// Show all session float rules
@@ -3367,6 +3377,11 @@ if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
         SubCommand::UnmanagedWindowOperationBehaviour(args) => {
             send_message(&SocketMessage::UnmanagedWindowOperationBehaviour(
                 args.operation_behaviour,
+            ))?;
+        }
+        SubCommand::NewWindowMonitorBehaviour(args) => {
+            send_message(&SocketMessage::NewWindowMonitorBehaviour(
+                args.new_window_monitor_behaviour,
             ))?;
         }
         SubCommand::AhkAppSpecificConfiguration(args) => {

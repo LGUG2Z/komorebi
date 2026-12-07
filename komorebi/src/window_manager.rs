@@ -41,6 +41,7 @@ use crate::core::FocusFollowsMouseImplementation;
 use crate::core::Layout;
 use crate::core::MonocleFocusBehaviour;
 use crate::core::MoveBehaviour;
+use crate::core::NewWindowMonitorBehaviour;
 use crate::core::OperationBehaviour;
 use crate::core::OperationDirection;
 use crate::core::Rect;
@@ -51,6 +52,7 @@ use crate::core::config_generation::MatchingRule;
 
 use crate::CrossBoundaryBehaviour;
 use crate::DATA_DIR;
+use crate::FLOATING_APPLICATIONS;
 use crate::HOME_DIR;
 use crate::NO_TITLEBAR;
 use crate::REGEX_IDENTIFIERS;
@@ -90,6 +92,7 @@ pub struct WindowManager {
     pub cross_boundary_behaviour: CrossBoundaryBehaviour,
     pub monocle_focus_behaviour: MonocleFocusBehaviour,
     pub unmanaged_window_operation_behaviour: OperationBehaviour,
+    pub new_window_monitor_behaviour: NewWindowMonitorBehaviour,
     pub focus_follows_mouse: Option<FocusFollowsMouseImplementation>,
     pub mouse_follows_focus: bool,
     pub hotwatch: Hotwatch,
@@ -101,6 +104,8 @@ pub struct WindowManager {
     pub uncloack_to_ignore: usize,
     /// Maps each known window hwnd to the (monitor, workspace) index pair managing it
     pub known_hwnds: HashMap<isize, (usize, usize)>,
+    /// Windows that have already been considered for `new_window_monitor_behaviour`
+    pub new_window_monitor_handled: HashSet<isize>,
 }
 
 impl AsRef<Self> for WindowManager {
@@ -169,6 +174,7 @@ impl WindowManager {
             cross_boundary_behaviour: CrossBoundaryBehaviour::Monitor,
             monocle_focus_behaviour: MonocleFocusBehaviour::default(),
             unmanaged_window_operation_behaviour: OperationBehaviour::Op,
+            new_window_monitor_behaviour: NewWindowMonitorBehaviour::Spawned,
             resize_delta: 50,
             focus_follows_mouse: None,
             mouse_follows_focus: true,
@@ -178,6 +184,7 @@ impl WindowManager {
             already_moved_window_handles: Arc::new(Mutex::new(HashSet::new())),
             uncloack_to_ignore: 0,
             known_hwnds: HashMap::new(),
+            new_window_monitor_handled: HashSet::new(),
         })
     }
 
@@ -3735,6 +3742,117 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Whether a window is a new window which is subject to `new_window_monitor_behaviour`: it
+    /// is not yet managed, has not been considered before, and is not claimed by a workspace
+    /// rule or a floating application rule (which keep their existing behaviour)
+    pub fn is_pending_new_window(&self, window: Window) -> bool {
+        if self.new_window_monitor_behaviour == NewWindowMonitorBehaviour::Spawned
+            || self.new_window_monitor_handled.contains(&window.hwnd)
+            || self
+                .monitors()
+                .iter()
+                .flat_map(|m| m.workspaces())
+                .any(|ws| ws.contains_window(window.hwnd))
+        {
+            return false;
+        }
+
+        let (Ok(title), Ok(exe_name), Ok(class), Ok(path)) =
+            (window.title(), window.exe(), window.class(), window.path())
+        else {
+            return false;
+        };
+
+        // A hidden COM window which is always tied to the primary monitor
+        if class == "OleMainThreadWndClass" {
+            return false;
+        }
+
+        let regex_identifiers = REGEX_IDENTIFIERS.lock();
+
+        let floating_applications = FLOATING_APPLICATIONS.lock();
+        if should_act(
+            &title,
+            &exe_name,
+            &class,
+            &path,
+            &floating_applications,
+            &regex_identifiers,
+        )
+        .is_some()
+        {
+            return false;
+        }
+
+        let workspace_matching_rules = WORKSPACE_MATCHING_RULES.lock();
+        !workspace_matching_rules
+            .iter()
+            .any(|rule| match &rule.matching_rule {
+                MatchingRule::Simple(r) => {
+                    should_act_individual(&title, &exe_name, &class, &path, r, &regex_identifiers)
+                }
+                MatchingRule::Composite(r) => r.iter().all(|identifier| {
+                    should_act_individual(
+                        &title,
+                        &exe_name,
+                        &class,
+                        &path,
+                        identifier,
+                        &regex_identifiers,
+                    )
+                }),
+            })
+    }
+
+    /// Move a new window to the monitor chosen by `new_window_monitor_behaviour`, so that it is
+    /// then managed there
+    pub fn redirect_new_window(&mut self, mut window: Window) -> eyre::Result<()> {
+        self.new_window_monitor_handled.insert(window.hwnd);
+
+        let cursor_monitor_idx =
+            if self.new_window_monitor_behaviour == NewWindowMonitorBehaviour::Cursor {
+                self.monitor_idx_from_current_pos()
+            } else {
+                None
+            };
+
+        let Some(target_idx) = new_window_target_monitor_idx(
+            self.new_window_monitor_behaviour,
+            self.focused_monitor_idx(),
+            cursor_monitor_idx,
+        ) else {
+            return Ok(());
+        };
+
+        let Some(origin_idx) = self.monitor_idx_from_window(window) else {
+            return Ok(());
+        };
+
+        if origin_idx == target_idx {
+            return Ok(());
+        }
+
+        let origin_area = self
+            .monitors()
+            .get(origin_idx)
+            .ok_or_eyre("there is no monitor with that index")?
+            .work_area_size;
+        let target_area = self
+            .monitors()
+            .get(target_idx)
+            .ok_or_eyre("there is no monitor with that index")?
+            .work_area_size;
+
+        tracing::info!(
+            "moving new window {} from monitor {} to monitor {}",
+            window.hwnd,
+            origin_idx,
+            target_idx
+        );
+
+        window.move_to_area(&origin_area, &target_area)
+    }
+
     pub fn monitor_idx_from_window(&mut self, window: Window) -> Option<usize> {
         let hmonitor = WindowsApi::monitor_from_window(window.hwnd);
 
@@ -4080,10 +4198,55 @@ fn workspace_transition_plan(
     Some(plan)
 }
 
+/// The monitor a new window should be moved to, or `None` to leave it where Windows created it
+fn new_window_target_monitor_idx(
+    behaviour: NewWindowMonitorBehaviour,
+    focused_monitor_idx: usize,
+    cursor_monitor_idx: Option<usize>,
+) -> Option<usize> {
+    match behaviour {
+        NewWindowMonitorBehaviour::Spawned => None,
+        NewWindowMonitorBehaviour::Focused => Some(focused_monitor_idx),
+        NewWindowMonitorBehaviour::Cursor => cursor_monitor_idx,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::monitor;
+
+    #[test]
+    fn new_window_stays_where_it_spawned_by_default() {
+        assert_eq!(
+            new_window_target_monitor_idx(NewWindowMonitorBehaviour::default(), 1, Some(2)),
+            None
+        );
+    }
+
+    #[test]
+    fn new_window_goes_to_the_focused_monitor() {
+        assert_eq!(
+            new_window_target_monitor_idx(NewWindowMonitorBehaviour::Focused, 1, Some(2)),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn new_window_goes_to_the_cursor_monitor() {
+        assert_eq!(
+            new_window_target_monitor_idx(NewWindowMonitorBehaviour::Cursor, 1, Some(2)),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn new_window_stays_put_when_the_cursor_monitor_is_unknown() {
+        assert_eq!(
+            new_window_target_monitor_idx(NewWindowMonitorBehaviour::Cursor, 1, None),
+            None
+        );
+    }
     use crossbeam_channel::Sender;
     use crossbeam_channel::bounded;
     use std::path::PathBuf;
