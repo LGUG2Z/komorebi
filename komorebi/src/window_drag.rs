@@ -217,6 +217,10 @@ fn follow_cursor(hwnd: isize, start: POINT) {
         return;
     }
 
+    // Done off the hook thread, where injecting input is reliable. Releasing Win or Alt after a
+    // drag must not open the Start menu or the menu bar, while a tap of the key still does.
+    cancel_menu_activation();
+
     let window = Window::from(hwnd);
 
     // Dragging a window focuses it, and the focus change is given time to reach the window manager
@@ -251,6 +255,9 @@ fn follow_cursor(hwnd: isize, start: POINT) {
         std::thread::sleep(MOVE_INTERVAL);
     }
 
+    // The modifier may have been pressed again or released since the drag began
+    cancel_menu_activation();
+
     send_event(WindowManagerEvent::MoveResizeEnd(
         WinEvent::SystemMoveSizeEnd,
         window,
@@ -275,7 +282,6 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                         && let Some(hwnd) = managed_window_at(event.pt)
                     {
                         begin_drag(hwnd, event.pt);
-                        cancel_menu_activation();
                         // The drag is ours now, so the app under the cursor must not see the click
                         return LRESULT(1);
                     }
