@@ -555,6 +555,11 @@ pub struct StaticConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(extend("default" = DEFAULT_MOUSE_FOLLOWS_FOCUS)))]
     pub mouse_follows_focus: Option<bool>,
+    /// Remember where windows were (monitor, workspace and position in the layout) and put them
+    /// back after komorebi restarts or the window is opened again (workspace rules take precedence)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(extend("default" = false)))]
+    pub remember_window_positions: Option<bool>,
     /// Path to applications.json from komorebi-application-specific-configurations
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_specific_configuration_path: Option<AppSpecificConfigurationPath>,
@@ -907,6 +912,7 @@ impl From<&WindowManager> for StaticConfig {
             #[allow(deprecated)]
             focus_follows_mouse: value.focus_follows_mouse,
             mouse_follows_focus: Option::from(value.mouse_follows_focus),
+            remember_window_positions: Option::from(value.remember_window_positions),
             app_specific_configuration_path: None,
             border_width: Option::from(border_manager::BORDER_WIDTH.load(Ordering::SeqCst)),
             border_offset: Option::from(border_manager::BORDER_OFFSET.load(Ordering::SeqCst)),
@@ -1371,6 +1377,7 @@ impl StaticConfig {
             mouse_follows_focus: value
                 .mouse_follows_focus
                 .unwrap_or(DEFAULT_MOUSE_FOLLOWS_FOCUS),
+            remember_window_positions: value.remember_window_positions.unwrap_or_default(),
             hotwatch: Hotwatch::new()?,
             has_pending_raise_op: false,
             pending_move_op: Arc::new(None),
@@ -1760,6 +1767,7 @@ impl StaticConfig {
         wm.mouse_follows_focus = value
             .mouse_follows_focus
             .unwrap_or(DEFAULT_MOUSE_FOLLOWS_FOCUS);
+        wm.remember_window_positions = value.remember_window_positions.unwrap_or_default();
         wm.work_area_offset = value.global_work_area_offset;
         #[allow(deprecated)]
         {
@@ -1981,6 +1989,17 @@ mod tests {
 
     use crate::StaticConfig;
     use crate::WorkspaceConfig;
+
+    #[test]
+    fn remember_window_positions_is_off_unless_asked_for() {
+        let config: StaticConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(config.remember_window_positions, None);
+        assert!(!config.remember_window_positions.unwrap_or_default());
+
+        let config: StaticConfig =
+            serde_json::from_str(r#"{ "remember_window_positions": true }"#).unwrap();
+        assert_eq!(config.remember_window_positions, Some(true));
+    }
 
     #[test]
     #[ignore = "this fails on github actions due to rate limiting changes introduced in may 2025"]

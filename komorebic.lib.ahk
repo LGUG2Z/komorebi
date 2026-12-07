@@ -432,6 +432,10 @@ MouseFollowsFocus(boolean_state) {
     RunWait("komorebic.exe mouse-follows-focus " boolean_state, , "Hide")
 }
 
+RememberWindowPositions(boolean_state) {
+    RunWait("komorebic.exe remember-window-positions " boolean_state, , "Hide")
+}
+
 ToggleMouseFollowsFocus() {
     RunWait("komorebic.exe toggle-mouse-follows-focus", , "Hide")
 }

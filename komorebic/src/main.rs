@@ -174,6 +174,7 @@ gen_enum_subcommand_args! {
     CycleLayout: CycleDirection,
     WatchConfiguration: BooleanState,
     MouseFollowsFocus: BooleanState,
+    RememberWindowPositions: BooleanState,
     Query: StateQuery,
     WindowHidingBehaviour: HidingBehaviour,
     CrossMonitorMoveBehaviour: MoveBehaviour,
@@ -1595,6 +1596,9 @@ enum SubCommand {
     MouseFollowsFocus(MouseFollowsFocus),
     /// Toggle mouse follows focus on all workspaces
     ToggleMouseFollowsFocus,
+    /// Enable or disable remembering where windows were, to put them back after a restart
+    #[clap(arg_required_else_help = true)]
+    RememberWindowPositions(RememberWindowPositions),
     /// Generate common app-specific configurations and fixes to use in komorebi.ahk
     #[clap(arg_required_else_help = true)]
     #[clap(alias = "ahk-asc")]
@@ -3271,6 +3275,11 @@ if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
         }
         SubCommand::MouseFollowsFocus(args) => {
             send_message(&SocketMessage::MouseFollowsFocus(args.boolean_state.into()))?;
+        }
+        SubCommand::RememberWindowPositions(args) => {
+            send_message(&SocketMessage::RememberWindowPositions(
+                args.boolean_state.into(),
+            ))?;
         }
         SubCommand::Border(args) => {
             send_message(&SocketMessage::Border(args.boolean_state.into()))?;

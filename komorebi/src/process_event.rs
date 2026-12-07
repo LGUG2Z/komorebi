@@ -531,6 +531,14 @@ impl WindowManager {
                         }
                     }
 
+                    // a window that is opened again goes back to where it last was
+                    if proceed
+                        && needs_reconciliation.is_none()
+                        && self.restore_remembered_window(window)?
+                    {
+                        proceed = false;
+                    }
+
                     if proceed {
                         let behaviour = self.window_management_behaviour(
                             focused_monitor_idx,

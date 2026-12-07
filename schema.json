@@ -403,6 +403,14 @@
         "type": "string"
       }
     },
+    "remember_window_positions": {
+      "description": "Remember where windows were (monitor, workspace and position in the layout) and put them\nback after komorebi restarts or the window is opened again (workspace rules take precedence)",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": false
+    },
     "remove_titlebar_applications": {
       "description": "HEAVILY DISCOURAGED: Identify applications for which komorebi should forcibly remove title bars",
       "type": [

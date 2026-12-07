@@ -259,6 +259,7 @@ nav:
       - cli/animation-style.md
       - cli/mouse-follows-focus.md
       - cli/toggle-mouse-follows-focus.md
+      - cli/remember-window-positions.md
       - cli/ahk-app-specific-configuration.md
       - cli/pwsh-app-specific-configuration.md
       - cli/convert-app-specific-configuration.md

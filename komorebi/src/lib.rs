@@ -30,6 +30,7 @@ pub mod transparency_manager;
 pub mod window;
 pub mod window_manager;
 pub mod window_manager_event;
+pub mod window_memory;
 pub mod windows_api;
 pub mod windows_callbacks;
 pub mod winevent;

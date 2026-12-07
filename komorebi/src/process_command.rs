@@ -1933,6 +1933,14 @@ if (!(Get-Process komorebi-bar -ErrorAction SilentlyContinue))
             SocketMessage::MouseFollowsFocus(enable) => {
                 self.mouse_follows_focus = enable;
             }
+            SocketMessage::RememberWindowPositions(enable) => {
+                self.remember_window_positions = enable;
+                if enable {
+                    // already started when it was on at startup
+                    crate::window_memory::start(Vec::new());
+                    crate::window_memory::remember(self.window_slots());
+                }
+            }
             SocketMessage::ToggleMouseFollowsFocus => {
                 self.mouse_follows_focus = !self.mouse_follows_focus;
             }
