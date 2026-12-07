@@ -55,6 +55,7 @@ use komorebi::static_config::StaticConfig;
 use komorebi::theme_manager;
 use komorebi::transparency_manager;
 use komorebi::window_manager::WindowManager;
+use komorebi::window_memory;
 use komorebi::windows_api::WindowsApi;
 use komorebi::winevent_listener;
 
@@ -313,7 +314,18 @@ fn main() -> eyre::Result<()> {
 
     let dumped_state = temp_dir().join("komorebi.state.json");
 
-    if !opts.clean_state && dumped_state.is_file() {
+    let remember_window_positions = wm.lock().remember_window_positions;
+
+    // the positions that were remembered are newer than a state that was dumped when komorebi
+    // last exited cleanly, so they are used instead of it
+    if remember_window_positions {
+        if opts.clean_state {
+            window_memory::start(Vec::new());
+        } else if let Err(error) = wm.lock().restore_remembered_windows() {
+            tracing::warn!("could not restore the remembered window positions: {error}");
+            window_memory::start(Vec::new());
+        }
+    } else if !opts.clean_state && dumped_state.is_file() {
         if let Ok(state) = serde_json::from_str(&std::fs::read_to_string(&dumped_state)?) {
             wm.lock().apply_state(state);
         } else {

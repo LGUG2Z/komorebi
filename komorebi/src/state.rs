@@ -67,6 +67,7 @@ pub struct State {
     pub work_area_offset: Option<Rect>,
     pub focus_follows_mouse: Option<FocusFollowsMouseImplementation>,
     pub mouse_follows_focus: bool,
+    pub remember_window_positions: bool,
     pub has_pending_raise_op: bool,
     pub virtual_desktop_id: Option<Vec<u8>>,
 }
@@ -112,6 +113,10 @@ impl State {
         }
 
         if self.mouse_follows_focus != new.mouse_follows_focus {
+            return true;
+        }
+
+        if self.remember_window_positions != new.remember_window_positions {
             return true;
         }
 
@@ -314,6 +319,7 @@ impl From<&WindowManager> for State {
             monocle_focus_behaviour: wm.monocle_focus_behaviour,
             focus_follows_mouse: wm.focus_follows_mouse,
             mouse_follows_focus: wm.mouse_follows_focus,
+            remember_window_positions: wm.remember_window_positions,
             has_pending_raise_op: wm.has_pending_raise_op,
             unmanaged_window_operation_behaviour: wm.unmanaged_window_operation_behaviour,
             virtual_desktop_id: wm.virtual_desktop_id.clone(),

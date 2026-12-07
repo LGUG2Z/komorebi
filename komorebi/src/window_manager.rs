@@ -71,6 +71,9 @@ use crate::static_config::StaticConfig;
 use crate::transparency_manager;
 use crate::window::Window;
 use crate::window_manager_event::WindowManagerEvent;
+use crate::window_memory;
+use crate::window_memory::Identity;
+use crate::window_memory::Slot;
 use crate::windows_api::WindowsApi;
 use crate::winevent_listener;
 use crate::workspace::Workspace;
@@ -92,6 +95,7 @@ pub struct WindowManager {
     pub unmanaged_window_operation_behaviour: OperationBehaviour,
     pub focus_follows_mouse: Option<FocusFollowsMouseImplementation>,
     pub mouse_follows_focus: bool,
+    pub remember_window_positions: bool,
     pub hotwatch: Hotwatch,
     pub virtual_desktop_id: Option<Vec<u8>>,
     pub has_pending_raise_op: bool,
@@ -172,6 +176,7 @@ impl WindowManager {
             resize_delta: 50,
             focus_follows_mouse: None,
             mouse_follows_focus: true,
+            remember_window_positions: false,
             hotwatch: Hotwatch::new()?,
             has_pending_raise_op: false,
             pending_move_op: Arc::new(None),
@@ -4000,6 +4005,288 @@ impl WindowManager {
 
             // Store new hwnds
             self.known_hwnds = known_hwnds;
+        }
+
+        if self.remember_window_positions {
+            crate::window_memory::remember(self.window_slots());
+        }
+    }
+
+    /// Where each of the managed windows is, by the device id of its monitor
+    pub fn window_slots(&self) -> Vec<Slot> {
+        let mut slots = vec![];
+
+        for monitor in self.monitors() {
+            for (workspace_idx, workspace) in monitor.workspaces().iter().enumerate() {
+                let slot = |hwnd, container_idx, stack_idx, floating| Slot {
+                    hwnd,
+                    device_id: monitor.device_id.clone(),
+                    workspace_idx,
+                    container_idx,
+                    stack_idx,
+                    floating,
+                };
+
+                for (container_idx, container) in workspace.containers().iter().enumerate() {
+                    for (stack_idx, window) in container.windows().iter().enumerate() {
+                        slots.push(slot(window.hwnd, container_idx, stack_idx, false));
+                    }
+                }
+
+                for (idx, window) in workspace.floating_windows().iter().enumerate() {
+                    slots.push(slot(window.hwnd, idx, 0, true));
+                }
+            }
+        }
+
+        slots
+    }
+
+    /// Whether a workspace rule decides where this window goes, which a remembered position does
+    /// not override
+    fn matches_workspace_rule(window: Window) -> bool {
+        let (Ok(exe_name), Ok(title), Ok(class), Ok(path)) =
+            (window.exe(), window.title(), window.class(), window.path())
+        else {
+            return false;
+        };
+
+        let rules = WORKSPACE_MATCHING_RULES.lock();
+        let regex_identifiers = REGEX_IDENTIFIERS.lock();
+
+        rules.iter().any(|rule| match &rule.matching_rule {
+            MatchingRule::Simple(r) => {
+                should_act_individual(&title, &exe_name, &class, &path, r, &regex_identifiers)
+            }
+            MatchingRule::Composite(r) => r.iter().all(|identifier| {
+                should_act_individual(
+                    &title,
+                    &exe_name,
+                    &class,
+                    &path,
+                    identifier,
+                    &regex_identifiers,
+                )
+            }),
+        })
+    }
+
+    /// Move a window to the place that was remembered for it, if that place can be found. Returns
+    /// the index of the container that the window ends up in.
+    fn place_remembered_window(
+        &mut self,
+        window: Window,
+        slot: &Slot,
+        join_container: Option<usize>,
+    ) -> eyre::Result<Option<usize>> {
+        let connected = self
+            .monitors()
+            .iter()
+            .map(|m| m.device_id.as_str())
+            .collect::<Vec<_>>();
+
+        let Some(monitor_idx) = window_memory::monitor_idx(&slot.device_id, &connected) else {
+            return Ok(None);
+        };
+
+        // a workspace that is not there any more is not made up for the window
+        if self
+            .monitors()
+            .get(monitor_idx)
+            .is_none_or(|m| slot.workspace_idx >= m.workspaces().len())
+        {
+            return Ok(None);
+        }
+
+        let origin = self.monitors().iter().enumerate().find_map(|(m_idx, m)| {
+            m.workspaces()
+                .iter()
+                .position(|w| w.contains_window(window.hwnd))
+                .map(|w_idx| (m_idx, w_idx))
+        });
+
+        if let Some((origin_monitor_idx, origin_workspace_idx)) = origin {
+            let origin_area = self.monitors()[origin_monitor_idx].work_area_size;
+            let target_area = self.monitors()[monitor_idx].work_area_size;
+
+            if slot.floating && origin_monitor_idx != monitor_idx {
+                let mut floating_window = window;
+                floating_window.move_to_area(&origin_area, &target_area)?;
+            }
+
+            self.monitors_mut()[origin_monitor_idx].workspaces_mut()[origin_workspace_idx]
+                .remove_window(window.hwnd)?;
+        }
+
+        let monitor = &mut self.monitors_mut()[monitor_idx];
+        let visible = monitor.focused_workspace_idx() == slot.workspace_idx;
+        let workspace = &mut monitor.workspaces_mut()[slot.workspace_idx];
+
+        let container_idx = if slot.floating {
+            workspace.floating_windows_mut().push_back(window);
+            None
+        } else if let Some(idx) = join_container.filter(|idx| *idx < workspace.containers().len()) {
+            if let Some(container) = workspace.containers_mut().get_mut(idx) {
+                container.add_window(window);
+            }
+            Some(idx)
+        } else {
+            let idx = slot.container_idx.min(workspace.containers().len());
+            let mut container = Container::default();
+            container.add_window(window);
+            Some(workspace.insert_container_at_idx(idx, container))
+        };
+
+        if !visible {
+            window.hide();
+        }
+
+        Ok(container_idx)
+    }
+
+    /// Put the windows that are open back where they were remembered to be, as komorebi starts
+    pub fn restore_remembered_windows(&mut self) -> eyre::Result<()> {
+        let mut remembered = window_memory::load();
+
+        let mut open = vec![];
+        for monitor in self.monitors() {
+            for workspace in monitor.workspaces() {
+                let windows = workspace
+                    .containers()
+                    .iter()
+                    .flat_map(|c| c.windows().iter())
+                    .chain(workspace.floating_windows().iter());
+
+                for window in windows {
+                    if Self::matches_workspace_rule(*window) {
+                        continue;
+                    }
+
+                    if let (Ok(exe), Ok(class), Ok(title)) =
+                        (window.exe(), window.class(), window.title())
+                    {
+                        open.push(Identity {
+                            hwnd: window.hwnd,
+                            exe,
+                            class,
+                            title,
+                        });
+                    }
+                }
+            }
+        }
+
+        let assigned = window_memory::assign(&remembered, &open);
+
+        let mut plan = assigned
+            .iter()
+            .enumerate()
+            .filter_map(|(open_idx, found)| found.map(|r_idx| (open_idx, r_idx)))
+            .collect::<Vec<_>>();
+
+        let order = |(_, r_idx): &(usize, usize)| {
+            let slot = &remembered[*r_idx].slot;
+            (
+                slot.device_id.clone(),
+                slot.workspace_idx,
+                slot.floating,
+                slot.container_idx,
+                slot.stack_idx,
+            )
+        };
+        plan.sort_by_key(order);
+
+        let mut previous: Option<(Slot, usize)> = None;
+        let mut placed = vec![];
+        for (open_idx, r_idx) in plan {
+            let slot = remembered[r_idx].slot.clone();
+            let window = Window::from(open[open_idx].hwnd);
+
+            let join = previous.as_ref().and_then(|(p, container_idx)| {
+                (slot.stack_idx > 0
+                    && !slot.floating
+                    && p.device_id == slot.device_id
+                    && p.workspace_idx == slot.workspace_idx
+                    && p.container_idx == slot.container_idx)
+                    .then_some(*container_idx)
+            });
+
+            match self.place_remembered_window(window, &slot, join) {
+                Ok(Some(container_idx)) => {
+                    placed.push(r_idx);
+                    previous = Some((slot, container_idx));
+                }
+                Ok(None) => tracing::info!(
+                    "no place to put back window {} (monitor {} workspace {})",
+                    window.hwnd,
+                    slot.device_id,
+                    slot.workspace_idx
+                ),
+                Err(error) => tracing::warn!("could not put back window {}: {error}", window.hwnd),
+            }
+        }
+
+        tracing::info!(
+            "remembered windows: {}, open windows: {}, put back: {}",
+            remembered.len(),
+            open.len(),
+            placed.len()
+        );
+
+        // the windows that were put back are remembered again with the next arrangement
+        let mut index = 0;
+        remembered.retain(|_| {
+            index += 1;
+            !placed.contains(&(index - 1))
+        });
+        window_memory::start(remembered);
+
+        Ok(())
+    }
+
+    /// Put a window that has just been opened where it was last, unless a workspace rule has a
+    /// say in it. Returns whether the window was put somewhere.
+    pub fn restore_remembered_window(&mut self, window: Window) -> eyre::Result<bool> {
+        if !self.remember_window_positions || Self::matches_workspace_rule(window) {
+            return Ok(false);
+        }
+
+        let (Ok(exe), Ok(class), Ok(title)) = (window.exe(), window.class(), window.title()) else {
+            return Ok(false);
+        };
+
+        let Some(found) = window_memory::take_closed(&Identity {
+            hwnd: window.hwnd,
+            exe,
+            class,
+            title,
+        }) else {
+            return Ok(false);
+        };
+
+        match self.place_remembered_window(window, &found.slot, None) {
+            Ok(Some(_)) => {
+                let visible = self.monitors().iter().any(|m| {
+                    m.focused_workspace()
+                        .is_some_and(|w| w.contains_window(window.hwnd))
+                });
+                if visible {
+                    for monitor in self.monitors_mut() {
+                        if let Some(workspace) = monitor.focused_workspace_mut()
+                            && workspace.contains_window(window.hwnd)
+                        {
+                            workspace.update()?;
+                        }
+                    }
+                }
+
+                Ok(true)
+            }
+            _ => {
+                // nowhere to put it, so it is remembered for later
+                window_memory::keep_closed(found);
+                Ok(false)
+            }
         }
     }
 }
