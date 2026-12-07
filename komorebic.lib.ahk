@@ -372,6 +372,10 @@ UnmanagedWindowOperationBehaviour(operation_behaviour) {
     RunWait("komorebic.exe unmanaged-window-operation-behaviour " operation_behaviour, , "Hide")
 }
 
+WindowDragModifier(modifiers) {
+    RunWait("komorebic.exe window-drag-modifier " modifiers, , "Hide")
+}
+
 FloatRule(identifier, id) {
     RunWait("komorebic.exe float-rule " identifier " `"" id "`"", , "Hide")
 }

@@ -5,6 +5,7 @@ use crate::CUSTOM_FFM;
 use crate::DATA_DIR;
 use crate::DISPLAY_INDEX_PREFERENCES;
 use crate::DUPLICATE_MONITOR_SERIAL_IDS;
+use crate::DragModifier;
 use crate::FocusFollowsMouseImplementation;
 use crate::HIDING_BEHAVIOUR;
 use crate::HOME_DIR;
@@ -64,6 +65,7 @@ pub struct State {
     pub cross_monitor_move_behaviour: MoveBehaviour,
     pub monocle_focus_behaviour: MonocleFocusBehaviour,
     pub unmanaged_window_operation_behaviour: OperationBehaviour,
+    pub window_drag_modifier: Vec<DragModifier>,
     pub work_area_offset: Option<Rect>,
     pub focus_follows_mouse: Option<FocusFollowsMouseImplementation>,
     pub mouse_follows_focus: bool,
@@ -100,6 +102,10 @@ impl State {
         }
 
         if self.unmanaged_window_operation_behaviour != new.unmanaged_window_operation_behaviour {
+            return true;
+        }
+
+        if self.window_drag_modifier != new.window_drag_modifier {
             return true;
         }
 
@@ -316,6 +322,7 @@ impl From<&WindowManager> for State {
             mouse_follows_focus: wm.mouse_follows_focus,
             has_pending_raise_op: wm.has_pending_raise_op,
             unmanaged_window_operation_behaviour: wm.unmanaged_window_operation_behaviour,
+            window_drag_modifier: wm.window_drag_modifier.clone(),
             virtual_desktop_id: wm.virtual_desktop_id.clone(),
         }
     }
