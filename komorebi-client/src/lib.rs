@@ -59,6 +59,7 @@ pub use komorebi::core::HidingBehaviour;
 pub use komorebi::core::Layout;
 pub use komorebi::core::MonocleFocusBehaviour;
 pub use komorebi::core::MoveBehaviour;
+pub use komorebi::core::NewWindowMonitorBehaviour;
 pub use komorebi::core::OperationBehaviour;
 pub use komorebi::core::OperationDirection;
 pub use komorebi::core::PanDirection;

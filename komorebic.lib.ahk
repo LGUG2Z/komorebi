@@ -372,6 +372,10 @@ UnmanagedWindowOperationBehaviour(operation_behaviour) {
     RunWait("komorebic.exe unmanaged-window-operation-behaviour " operation_behaviour, , "Hide")
 }
 
+NewWindowMonitorBehaviour(new_window_monitor_behaviour) {
+    RunWait("komorebic.exe new-window-monitor-behaviour " new_window_monitor_behaviour, , "Hide")
+}
+
 FloatRule(identifier, id) {
     RunWait("komorebic.exe float-rule " identifier " `"" id "`"", , "Hide")
 }

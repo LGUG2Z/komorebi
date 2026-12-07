@@ -259,6 +259,23 @@ impl WindowManager {
         // We don't have From implemented for &mut WindowManager
         let initial_state = State::from(self.as_ref());
 
+        // Opt-in: manage a new window on the focused or cursor monitor rather than the monitor
+        // that Windows created it on. A window can take focus before it is shown, which must not
+        // change the focused monitor, so the move happens on whichever event comes first
+        if let WindowManagerEvent::Show(_, window) | WindowManagerEvent::FocusChange(_, window) =
+            event
+            && self.is_pending_new_window(window)
+        {
+            if matches!(event, WindowManagerEvent::Show(_, _)) {
+                if let Err(error) = self.redirect_new_window(window) {
+                    tracing::warn!("could not move new window to the chosen monitor: {error}");
+                }
+            } else {
+                // wait for the show event to place it
+                return Ok(());
+            }
+        }
+
         // Make sure we have the most recently focused monitor from any event
         match event {
             WindowManagerEvent::FocusChange(_, window)
@@ -305,6 +322,8 @@ impl WindowManager {
                 self.has_pending_raise_op = false;
             }
             WindowManagerEvent::Destroy(_, window) | WindowManagerEvent::Unmanage(window) => {
+                self.new_window_monitor_handled.remove(&window.hwnd);
+
                 if self.focused_workspace()?.contains_window(window.hwnd) {
                     self.focused_workspace_mut()?.remove_window(window.hwnd)?;
 
