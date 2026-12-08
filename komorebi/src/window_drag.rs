@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicU8;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Foundation::LRESULT;
@@ -36,13 +37,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RWIN;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 use windows::Win32::UI::WindowsAndMessaging::CallNextHookEx;
-use windows::Win32::UI::WindowsAndMessaging::CreateCursor;
+use windows::Win32::UI::WindowsAndMessaging::CopyImage;
 use windows::Win32::UI::WindowsAndMessaging::DispatchMessageW;
 use windows::Win32::UI::WindowsAndMessaging::GA_ROOT;
 use windows::Win32::UI::WindowsAndMessaging::GetAncestor;
 use windows::Win32::UI::WindowsAndMessaging::GetMessageW;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 use windows::Win32::UI::WindowsAndMessaging::HHOOK;
+use windows::Win32::UI::WindowsAndMessaging::IDC_HAND;
+use windows::Win32::UI::WindowsAndMessaging::IMAGE_CURSOR;
+use windows::Win32::UI::WindowsAndMessaging::LR_DEFAULTSIZE;
+use windows::Win32::UI::WindowsAndMessaging::LoadCursorW;
 use windows::Win32::UI::WindowsAndMessaging::MSG;
 use windows::Win32::UI::WindowsAndMessaging::MSLLHOOKSTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::OCR_CROSS;
@@ -221,31 +227,8 @@ fn move_window(hwnd: isize, x: i32, y: i32) {
     };
 }
 
-/// A closed hand, 32 by 32 and monochrome: set bits of the AND mask are see-through, and set bits of
-/// the XOR mask are white where the AND mask is clear (the rest is black)
-const GRAB_AND: [u8; 128] = [
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x3F, 0xFF, 0x00, 0x00, 0x1F, 0xFF, 0x00, 0x00, 0x1F,
-    0xFF, 0x00, 0x00, 0x1F, 0xFF, 0x00, 0x00, 0x1F, 0xFE, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x1F,
-    0xFC, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F,
-    0xF8, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x1F, 0xFE, 0x00, 0x00, 0x1F,
-    0xFF, 0x00, 0x00, 0x1F, 0xFF, 0x00, 0x00, 0x3F, 0xFF, 0x00, 0x00, 0x3F, 0xFF, 0x80, 0x00, 0x7F,
-    0xFF, 0xE0, 0x00, 0xFF, 0xFF, 0xE0, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-];
-const GRAB_XOR: [u8; 128] = [
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3B, 0xBB, 0x80, 0x00, 0x7B, 0xBB, 0xC0,
-    0x00, 0x7B, 0xBB, 0xC0, 0x00, 0x7B, 0xBB, 0xC0, 0x00, 0x7B, 0xBB, 0xC0, 0x00, 0xFB, 0xBB, 0xC0,
-    0x01, 0xFB, 0xBB, 0xC0, 0x01, 0xFB, 0xBB, 0xC0, 0x03, 0xFF, 0xFF, 0xC0, 0x03, 0xFF, 0xFF, 0xC0,
-    0x01, 0xFF, 0xFF, 0xC0, 0x01, 0xFF, 0xFF, 0xC0, 0x00, 0xFF, 0xFF, 0xC0, 0x00, 0x7F, 0xFF, 0xC0,
-    0x00, 0x7F, 0xFF, 0x80, 0x00, 0x7F, 0xFF, 0x80, 0x00, 0x3F, 0xFF, 0x00, 0x00, 0x0F, 0xFE, 0x00,
-    0x00, 0x0F, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
-
-/// The cursors an app can show over its window, all of which become the grab hand while dragging
-const CURSORS: [SYSTEM_CURSOR_ID; 9] = [
+/// The cursors an app can show over its window, all of which become a hand while dragging
+const CURSORS: [SYSTEM_CURSOR_ID; 8] = [
     OCR_NORMAL,
     OCR_IBEAM,
     OCR_CROSS,
@@ -254,27 +237,18 @@ const CURSORS: [SYSTEM_CURSOR_ID; 9] = [
     OCR_SIZENESW,
     OCR_SIZENS,
     OCR_SIZENWSE,
-    OCR_SIZEWE,
 ];
 
-/// Show a closed hand wherever the cursor goes, whatever cursor the window under it asks for
-fn show_grab_cursor() {
-    for id in CURSORS {
-        // the system takes ownership of the cursor it is given, so each one needs its own
-        let grab = unsafe {
-            CreateCursor(
-                None,
-                16,
-                16,
-                32,
-                32,
-                GRAB_AND.as_ptr().cast(),
-                GRAB_XOR.as_ptr().cast(),
-            )
-        };
+/// Show a hand wherever the cursor goes, whatever cursor the window under it asks for
+fn show_hand_cursor() {
+    for id in CURSORS.into_iter().chain([OCR_SIZEWE]) {
+        // the system takes ownership of the cursor it is given, so each one needs its own copy
+        let hand = unsafe { LoadCursorW(None, IDC_HAND) }.and_then(|cursor| unsafe {
+            CopyImage(HANDLE(cursor.0), IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE)
+        });
 
-        if let Ok(grab) = grab {
-            let _ = unsafe { SetSystemCursor(grab, id) };
+        if let Ok(hand) = hand {
+            let _ = unsafe { SetSystemCursor(HCURSOR(hand.0), id) };
         }
     }
 }
@@ -305,7 +279,7 @@ fn follow_cursor(hwnd: isize, start: POINT) {
     // Done off the hook thread, where injecting input is reliable. Releasing Win or Alt after a
     // drag must not open the Start menu or the menu bar, while a tap of the key still does.
     cancel_menu_activation();
-    show_grab_cursor();
+    show_hand_cursor();
 
     let window = Window::from(hwnd);
 
