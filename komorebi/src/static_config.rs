@@ -53,6 +53,7 @@ use crate::core::AnimationStyle;
 use crate::core::BorderImplementation;
 use crate::core::BorderStyle;
 use crate::core::DefaultLayout;
+use crate::core::DragModifier;
 use crate::core::FocusFollowsMouseImplementation;
 use crate::core::HidingBehaviour;
 use crate::core::InitialWindowPlacementRules;
@@ -545,6 +546,9 @@ pub struct StaticConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(extend("default" = OperationBehaviour::Op)))]
     pub unmanaged_window_operation_behaviour: Option<OperationBehaviour>,
+    /// Hold these modifier keys and drag with the left mouse button anywhere inside a managed window to move it (empty or unset = disabled)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_drag_modifier: Option<Vec<DragModifier>>,
     /// END OF LIFE FEATURE: Use https://github.com/LGUG2Z/masir instead
     #[deprecated(
         note = "End of life feature, use [masir](https://github.com/LGUG2Z/masir) instead"
@@ -902,6 +906,7 @@ impl From<&WindowManager> for StaticConfig {
             unmanaged_window_operation_behaviour: Option::from(
                 value.unmanaged_window_operation_behaviour,
             ),
+            window_drag_modifier: Option::from(value.window_drag_modifier.clone()),
             minimum_window_height: Some(window::MINIMUM_HEIGHT.load(Ordering::SeqCst)),
             minimum_window_width: Some(window::MINIMUM_WIDTH.load(Ordering::SeqCst)),
             #[allow(deprecated)]
@@ -1365,6 +1370,7 @@ impl StaticConfig {
             unmanaged_window_operation_behaviour: value
                 .unmanaged_window_operation_behaviour
                 .unwrap_or(OperationBehaviour::Op),
+            window_drag_modifier: value.window_drag_modifier.clone().unwrap_or_default(),
             resize_delta: value.resize_delta.unwrap_or(DEFAULT_RESIZE_DELTA),
             #[allow(deprecated)]
             focus_follows_mouse: value.focus_follows_mouse,
@@ -1403,6 +1409,8 @@ impl StaticConfig {
             }
             _ => {}
         })?;
+
+        crate::window_drag::set_modifiers(&wm.window_drag_modifier);
 
         Ok(wm)
     }
@@ -1756,6 +1764,8 @@ impl StaticConfig {
         wm.unmanaged_window_operation_behaviour = value
             .unmanaged_window_operation_behaviour
             .unwrap_or_default();
+        wm.window_drag_modifier = value.window_drag_modifier.clone().unwrap_or_default();
+        crate::window_drag::set_modifiers(&wm.window_drag_modifier);
         wm.resize_delta = value.resize_delta.unwrap_or(DEFAULT_RESIZE_DELTA);
         wm.mouse_follows_focus = value
             .mouse_follows_focus
@@ -1981,6 +1991,25 @@ mod tests {
 
     use crate::StaticConfig;
     use crate::WorkspaceConfig;
+
+    #[test]
+    fn window_drag_modifier_is_off_by_default() {
+        let config: StaticConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(config.window_drag_modifier, None);
+    }
+
+    #[test]
+    fn window_drag_modifier_parses() {
+        let config: StaticConfig =
+            serde_json::from_str(r#"{ "window_drag_modifier": ["Win", "Shift"] }"#).unwrap();
+        assert_eq!(
+            config.window_drag_modifier,
+            Some(vec![
+                crate::core::DragModifier::Win,
+                crate::core::DragModifier::Shift
+            ])
+        );
+    }
 
     #[test]
     #[ignore = "this fails on github actions due to rate limiting changes introduced in may 2025"]

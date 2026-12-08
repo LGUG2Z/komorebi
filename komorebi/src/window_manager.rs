@@ -37,6 +37,7 @@ use crate::core::BorderImplementation;
 use crate::core::CustomLayout;
 use crate::core::CycleDirection;
 use crate::core::DefaultLayout;
+use crate::core::DragModifier;
 use crate::core::FocusFollowsMouseImplementation;
 use crate::core::Layout;
 use crate::core::MonocleFocusBehaviour;
@@ -90,6 +91,7 @@ pub struct WindowManager {
     pub cross_boundary_behaviour: CrossBoundaryBehaviour,
     pub monocle_focus_behaviour: MonocleFocusBehaviour,
     pub unmanaged_window_operation_behaviour: OperationBehaviour,
+    pub window_drag_modifier: Vec<DragModifier>,
     pub focus_follows_mouse: Option<FocusFollowsMouseImplementation>,
     pub mouse_follows_focus: bool,
     pub hotwatch: Hotwatch,
@@ -169,6 +171,7 @@ impl WindowManager {
             cross_boundary_behaviour: CrossBoundaryBehaviour::Monitor,
             monocle_focus_behaviour: MonocleFocusBehaviour::default(),
             unmanaged_window_operation_behaviour: OperationBehaviour::Op,
+            window_drag_modifier: Vec::new(),
             resize_delta: 50,
             focus_follows_mouse: None,
             mouse_follows_focus: true,

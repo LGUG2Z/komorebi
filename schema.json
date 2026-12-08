@@ -539,6 +539,16 @@
       ],
       "default": "Create"
     },
+    "window_drag_modifier": {
+      "description": "Hold these modifier keys and drag with the left mouse button anywhere inside a managed window to move it (empty or unset = disabled)",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/DragModifier"
+      }
+    },
     "window_handling_behaviour": {
       "description": "Which Windows API behaviour to use when manipulating windows",
       "anyOf": [
@@ -2768,6 +2778,31 @@
           "description": "Scrolling Layout\n\n```text\n+--+--+--+--+--+--+\n|     |     |     |\n|     |     |     |\n|     |     |     |\n+--+--+--+--+--+--+\n```",
           "type": "string",
           "const": "Scrolling"
+        }
+      ]
+    },
+    "DragModifier": {
+      "description": "A modifier key that can be held while dragging anywhere inside a window to move it",
+      "oneOf": [
+        {
+          "description": "Either Windows key",
+          "type": "string",
+          "const": "Win"
+        },
+        {
+          "description": "Either Alt key",
+          "type": "string",
+          "const": "Alt"
+        },
+        {
+          "description": "Either Ctrl key",
+          "type": "string",
+          "const": "Ctrl"
+        },
+        {
+          "description": "Either Shift key",
+          "type": "string",
+          "const": "Shift"
         }
       ]
     },

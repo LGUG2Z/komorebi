@@ -52,6 +52,7 @@ use komorebi_client::ApplicationIdentifier;
 use komorebi_client::Axis;
 use komorebi_client::CycleDirection;
 use komorebi_client::DefaultLayout;
+use komorebi_client::DragModifier;
 use komorebi_client::FocusFollowsMouseImplementation;
 use komorebi_client::HidingBehaviour;
 use komorebi_client::MoveBehaviour;
@@ -134,6 +135,13 @@ impl From<BooleanState> for bool {
             BooleanState::Disable => false,
         }
     }
+}
+
+#[derive(clap::Parser)]
+pub struct WindowDragModifierArgs {
+    /// Modifier keys to hold while dragging (give none to disable the feature)
+    #[clap(value_enum)]
+    modifiers: Vec<DragModifier>,
 }
 
 macro_rules! gen_enum_subcommand_args {
@@ -1484,6 +1492,8 @@ enum SubCommand {
     /// Set the operation behaviour when the focused window is not managed
     #[clap(arg_required_else_help = true)]
     UnmanagedWindowOperationBehaviour(UnmanagedWindowOperationBehaviour),
+    /// Set the modifier keys that, held while dragging with the left mouse button anywhere inside a managed window, move it (none disables)
+    WindowDragModifier(WindowDragModifierArgs),
     /// Add a rule to float the foreground window for the rest of this session
     SessionFloatRule,
     /// Show all session float rules
@@ -3368,6 +3378,9 @@ if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
             send_message(&SocketMessage::UnmanagedWindowOperationBehaviour(
                 args.operation_behaviour,
             ))?;
+        }
+        SubCommand::WindowDragModifier(args) => {
+            send_message(&SocketMessage::WindowDragModifier(args.modifiers))?;
         }
         SubCommand::AhkAppSpecificConfiguration(args) => {
             let content = std::fs::read_to_string(args.path)?;

@@ -119,6 +119,7 @@ pub enum SocketMessage {
     ToggleMonocleFocusBehaviour,
     MonocleFocusBehaviour(MonocleFocusBehaviour),
     UnmanagedWindowOperationBehaviour(OperationBehaviour),
+    WindowDragModifier(Vec<DragModifier>),
     // Current Workspace Commands
     ManageFocusedWindow,
     UnmanageFocusedWindow,
@@ -806,6 +807,22 @@ pub enum OperationBehaviour {
     Op,
     /// Ignore commands on temporarily unmanaged/floated windows
     NoOp,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Display, EnumString, ValueEnum,
+)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+/// A modifier key that can be held while dragging anywhere inside a window to move it
+pub enum DragModifier {
+    /// Either Windows key
+    Win,
+    /// Either Alt key
+    Alt,
+    /// Either Ctrl key
+    Ctrl,
+    /// Either Shift key
+    Shift,
 }
 
 #[derive(
