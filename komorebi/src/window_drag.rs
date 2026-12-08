@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicU8;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Foundation::LRESULT;
@@ -36,19 +37,39 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RWIN;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 use windows::Win32::UI::WindowsAndMessaging::CallNextHookEx;
+use windows::Win32::UI::WindowsAndMessaging::CopyImage;
 use windows::Win32::UI::WindowsAndMessaging::DispatchMessageW;
 use windows::Win32::UI::WindowsAndMessaging::GA_ROOT;
 use windows::Win32::UI::WindowsAndMessaging::GetAncestor;
 use windows::Win32::UI::WindowsAndMessaging::GetMessageW;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 use windows::Win32::UI::WindowsAndMessaging::HHOOK;
+use windows::Win32::UI::WindowsAndMessaging::IDC_HAND;
+use windows::Win32::UI::WindowsAndMessaging::IMAGE_CURSOR;
+use windows::Win32::UI::WindowsAndMessaging::LR_DEFAULTSIZE;
+use windows::Win32::UI::WindowsAndMessaging::LoadCursorW;
 use windows::Win32::UI::WindowsAndMessaging::MSG;
 use windows::Win32::UI::WindowsAndMessaging::MSLLHOOKSTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::OCR_CROSS;
+use windows::Win32::UI::WindowsAndMessaging::OCR_HAND;
+use windows::Win32::UI::WindowsAndMessaging::OCR_IBEAM;
+use windows::Win32::UI::WindowsAndMessaging::OCR_NORMAL;
+use windows::Win32::UI::WindowsAndMessaging::OCR_SIZEALL;
+use windows::Win32::UI::WindowsAndMessaging::OCR_SIZENESW;
+use windows::Win32::UI::WindowsAndMessaging::OCR_SIZENS;
+use windows::Win32::UI::WindowsAndMessaging::OCR_SIZENWSE;
+use windows::Win32::UI::WindowsAndMessaging::OCR_SIZEWE;
+use windows::Win32::UI::WindowsAndMessaging::SPI_SETCURSORS;
 use windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE;
 use windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE;
 use windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER;
+use windows::Win32::UI::WindowsAndMessaging::SYSTEM_CURSOR_ID;
+use windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS;
+use windows::Win32::UI::WindowsAndMessaging::SetSystemCursor;
 use windows::Win32::UI::WindowsAndMessaging::SetWindowPos;
 use windows::Win32::UI::WindowsAndMessaging::SetWindowsHookExW;
+use windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
 use windows::Win32::UI::WindowsAndMessaging::TranslateMessage;
 use windows::Win32::UI::WindowsAndMessaging::WH_MOUSE_LL;
 use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN;
@@ -206,6 +227,44 @@ fn move_window(hwnd: isize, x: i32, y: i32) {
     };
 }
 
+/// The cursors an app can show over its window, all of which become a hand while dragging
+const CURSORS: [SYSTEM_CURSOR_ID; 8] = [
+    OCR_NORMAL,
+    OCR_IBEAM,
+    OCR_CROSS,
+    OCR_HAND,
+    OCR_SIZEALL,
+    OCR_SIZENESW,
+    OCR_SIZENS,
+    OCR_SIZENWSE,
+];
+
+/// Show a hand wherever the cursor goes, whatever cursor the window under it asks for
+fn show_hand_cursor() {
+    for id in CURSORS.into_iter().chain([OCR_SIZEWE]) {
+        // the system takes ownership of the cursor it is given, so each one needs its own copy
+        let hand = unsafe { LoadCursorW(None, IDC_HAND) }.and_then(|cursor| unsafe {
+            CopyImage(HANDLE(cursor.0), IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE)
+        });
+
+        if let Ok(hand) = hand {
+            let _ = unsafe { SetSystemCursor(HCURSOR(hand.0), id) };
+        }
+    }
+}
+
+/// Put the cursors from the user's settings back
+fn restore_cursors() {
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_SETCURSORS,
+            0,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+}
+
 /// Move the window along with the cursor until the button is released
 ///
 /// This runs off the hook thread, which only records where the cursor is, so that neither the mouse
@@ -220,6 +279,7 @@ fn follow_cursor(hwnd: isize, start: POINT) {
     // Done off the hook thread, where injecting input is reliable. Releasing Win or Alt after a
     // drag must not open the Start menu or the menu bar, while a tap of the key still does.
     cancel_menu_activation();
+    show_hand_cursor();
 
     let window = Window::from(hwnd);
 
@@ -254,6 +314,8 @@ fn follow_cursor(hwnd: isize, start: POINT) {
 
         std::thread::sleep(MOVE_INTERVAL);
     }
+
+    restore_cursors();
 
     // The modifier may have been pressed again or released since the drag began
     cancel_menu_activation();
