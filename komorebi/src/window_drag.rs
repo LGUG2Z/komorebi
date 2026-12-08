@@ -45,7 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetMessageW;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 use windows::Win32::UI::WindowsAndMessaging::HHOOK;
-use windows::Win32::UI::WindowsAndMessaging::IDC_HAND;
+use windows::Win32::UI::WindowsAndMessaging::IDC_SIZEALL;
 use windows::Win32::UI::WindowsAndMessaging::IMAGE_CURSOR;
 use windows::Win32::UI::WindowsAndMessaging::LR_DEFAULTSIZE;
 use windows::Win32::UI::WindowsAndMessaging::LoadCursorW;
@@ -227,7 +227,7 @@ fn move_window(hwnd: isize, x: i32, y: i32) {
     };
 }
 
-/// The cursors an app can show over its window, all of which become a hand while dragging
+/// The cursors an app can show over its window, all of which become the move cursor while dragging
 const CURSORS: [SYSTEM_CURSOR_ID; 8] = [
     OCR_NORMAL,
     OCR_IBEAM,
@@ -239,16 +239,16 @@ const CURSORS: [SYSTEM_CURSOR_ID; 8] = [
     OCR_SIZENWSE,
 ];
 
-/// Show a hand wherever the cursor goes, whatever cursor the window under it asks for
-fn show_hand_cursor() {
+/// Show the move cursor wherever the cursor goes, whatever cursor the window under it asks for
+fn show_move_cursor() {
     for id in CURSORS.into_iter().chain([OCR_SIZEWE]) {
         // the system takes ownership of the cursor it is given, so each one needs its own copy
-        let hand = unsafe { LoadCursorW(None, IDC_HAND) }.and_then(|cursor| unsafe {
+        let moving = unsafe { LoadCursorW(None, IDC_SIZEALL) }.and_then(|cursor| unsafe {
             CopyImage(HANDLE(cursor.0), IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE)
         });
 
-        if let Ok(hand) = hand {
-            let _ = unsafe { SetSystemCursor(HCURSOR(hand.0), id) };
+        if let Ok(moving) = moving {
+            let _ = unsafe { SetSystemCursor(HCURSOR(moving.0), id) };
         }
     }
 }
@@ -279,7 +279,7 @@ fn follow_cursor(hwnd: isize, start: POINT) {
     // Done off the hook thread, where injecting input is reliable. Releasing Win or Alt after a
     // drag must not open the Start menu or the menu bar, while a tap of the key still does.
     cancel_menu_activation();
-    show_hand_cursor();
+    show_move_cursor();
 
     let window = Window::from(hwnd);
 
