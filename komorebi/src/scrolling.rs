@@ -893,6 +893,20 @@ mod tests {
     }
 
     #[test]
+    fn minimizing_a_background_column_leaves_the_choice_of_focus_to_the_strip() {
+        let mut workspace = workspace(3, 3);
+        workspace.layout_scrolling(&AREA, 0);
+        workspace.focus_container(1);
+        workspace.layout_scrolling(&AREA, 0);
+
+        workspace.remove_window_from_layout(2, false).unwrap();
+
+        // The column on the right takes the place of the one that was minimized.
+        assert_eq!(workspace.focused_container_idx(), 1);
+        assert_eq!(hwnds(&workspace), vec![1, 3]);
+    }
+
+    #[test]
     fn opening_a_window_does_not_resize_the_others() {
         let mut workspace = workspace(3, 1);
         let before = workspace.layout_scrolling(&AREA, 0)[0].rect.right;
