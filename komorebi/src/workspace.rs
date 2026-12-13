@@ -1153,6 +1153,21 @@ impl Workspace {
     }
 
     pub fn remove_window(&mut self, hwnd: isize) -> eyre::Result<()> {
+        // Unmaximizing restores the window, so a minimize event must skip this step.
+        if let Some(window) = self.maximized_window
+            && window.hwnd == hwnd
+        {
+            window.unmaximize();
+        }
+
+        self.remove_window_from_layout(hwnd, true)
+    }
+
+    pub(crate) fn remove_window_from_layout(
+        &mut self,
+        hwnd: isize,
+        transfer_focus: bool,
+    ) -> eyre::Result<()> {
         border_manager::delete_border(hwnd);
 
         if self.floating_windows().iter().any(|w| w.hwnd == hwnd) {
@@ -1182,10 +1197,7 @@ impl Workspace {
             return Ok(());
         }
 
-        if let Some(window) = self.maximized_window
-            && window.hwnd == hwnd
-        {
-            window.unmaximize();
+        if self.maximized_window.is_some_and(|w| w.hwnd == hwnd) {
             self.maximized_window = None;
             self.maximized_window_restore_idx = None;
             return Ok(());
@@ -1214,12 +1226,14 @@ impl Workspace {
             let container_id = container.id.clone();
             self.remove_container_by_idx(container_idx);
 
-            if !self.focus_after_scrolling_removal(&container_id) {
+            if !self.focus_after_scrolling_removal(&container_id)
+                && (transfer_focus || container_idx <= self.focused_container_idx())
+            {
                 self.focus_previous_container();
             }
         } else {
             container.load_focused_window();
-            if let Some(window) = container.focused_window() {
+            if transfer_focus && let Some(window) = container.focused_window() {
                 window.focus(false)?;
             }
         }
