@@ -1062,11 +1062,19 @@ impl Workspace {
     }
 
     pub fn remove_window(&mut self, hwnd: isize) -> eyre::Result<()> {
+        if let Some(next) = self.detach_window(hwnd)? {
+            next.focus(false)?;
+        }
+        Ok(())
+    }
+
+    /// Remove the window and return any newly exposed stack member without activating it.
+    pub(crate) fn detach_window(&mut self, hwnd: isize) -> eyre::Result<Option<Window>> {
         border_manager::delete_border(hwnd);
 
         if self.floating_windows().iter().any(|w| w.hwnd == hwnd) {
             self.floating_windows_mut().retain(|w| w.hwnd != hwnd);
-            return Ok(());
+            return Ok(None);
         }
 
         if let Some(container) = &mut self.monocle_container
@@ -1088,7 +1096,7 @@ impl Workspace {
                 c.restore();
             }
 
-            return Ok(());
+            return Ok(None);
         }
 
         if let Some(window) = self.maximized_window
@@ -1097,7 +1105,7 @@ impl Workspace {
             window.unmaximize();
             self.maximized_window = None;
             self.maximized_window_restore_idx = None;
-            return Ok(());
+            return Ok(None);
         }
 
         let container_idx = self
@@ -1121,15 +1129,14 @@ impl Workspace {
 
         if container.windows().is_empty() {
             self.remove_container_by_idx(container_idx);
-            self.focus_previous_container();
+            if container_idx <= self.focused_container_idx() {
+                self.focus_previous_container();
+            }
+            Ok(None)
         } else {
             container.load_focused_window();
-            if let Some(window) = container.focused_window() {
-                window.focus(false)?;
-            }
+            Ok(container.focused_window().copied())
         }
-
-        Ok(())
     }
 
     pub fn remove_focused_container(&mut self) -> Option<Container> {

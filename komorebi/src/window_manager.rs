@@ -1505,6 +1505,27 @@ impl WindowManager {
         workspace.apply_wallpaper(hmonitor, &monitor_wp)
     }
 
+    pub(crate) fn remove_minimized_window(&mut self, hwnd: isize) -> eyre::Result<()> {
+        // SystemMinimizeStart can arrive after focus has moved to another monitor.
+        let focused = self.focused_monitor_idx();
+        let offset = self.work_area_offset;
+        for (idx, monitor) in self.monitors_mut().iter_mut().enumerate() {
+            if let Some(workspace) = monitor.focused_workspace_mut()
+                && workspace.contains_window(hwnd)
+            {
+                if idx == focused {
+                    workspace.remove_window(hwnd)?;
+                    return self.update_focused_workspace(false, false);
+                }
+
+                // Neither a newly exposed stack member nor the desktop should take focus.
+                workspace.detach_window(hwnd)?;
+                return monitor.update_focused_workspace(offset);
+            }
+        }
+        Ok(())
+    }
+
     pub fn update_focused_workspace_by_monitor_idx(&mut self, idx: usize) -> eyre::Result<()> {
         let offset = self.work_area_offset;
 
@@ -3957,6 +3978,35 @@ mod tests {
     #[test]
     fn test_create_window_manager() {
         let (_wm, _test_context) = setup_window_manager();
+    }
+
+    #[test]
+    fn minimize_on_another_monitor_updates_only_the_owner() {
+        let (mut wm, _context) = setup_window_manager();
+        for id in 1..=2 {
+            let mut m = Monitor::placeholder();
+            m.work_area_size.right = 1920;
+            m.work_area_size.bottom = 1080;
+            let mut ws = Workspace::default();
+            ws.new_container_for_window(Window::from(id));
+            m.workspaces_mut().push_back(ws);
+            wm.monitors_mut().push_back(m);
+        }
+        let active = wm.monitors()[0].clone();
+        wm.focused_workspace_for_monitor_idx_mut(1)
+            .unwrap()
+            .new_container_for_window(Window::from(3));
+
+        wm.remove_minimized_window(2).unwrap();
+        wm.remove_minimized_window(2).unwrap();
+
+        assert_eq!(wm.focused_monitor_idx(), 0);
+        assert_eq!(wm.monitors()[0], active);
+        let owner = wm.focused_workspace_for_monitor_idx(1).unwrap();
+        assert_eq!(owner.globals.work_area, wm.monitors()[1].work_area_size);
+        assert_eq!(owner.containers().len(), 1);
+        assert_eq!(owner.resize_dimensions.len(), 1);
+        assert!(owner.contains_window(3));
     }
 
     #[test]

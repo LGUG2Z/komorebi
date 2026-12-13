@@ -279,20 +279,8 @@ impl WindowManager {
                         "ignoring minimize during display connection change for hwnd: {}",
                         window.hwnd
                     );
-                } else {
-                    let mut hide = false;
-
-                    {
-                        let programmatically_hidden_hwnds = HIDDEN_HWNDS.lock();
-                        if !programmatically_hidden_hwnds.contains(&window.hwnd) {
-                            hide = true;
-                        }
-                    }
-
-                    if hide {
-                        self.focused_workspace_mut()?.remove_window(window.hwnd)?;
-                        self.update_focused_workspace(false, false)?;
-                    }
+                } else if !HIDDEN_HWNDS.lock().contains(&window.hwnd) {
+                    self.remove_minimized_window(window.hwnd)?;
                 }
             }
             WindowManagerEvent::Hide(_, window) => {
