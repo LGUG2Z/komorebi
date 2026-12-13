@@ -1513,13 +1513,18 @@ impl WindowManager {
             if let Some(workspace) = monitor.focused_workspace_mut()
                 && workspace.contains_window(hwnd)
             {
+                let focus_stack = idx == focused
+                    && workspace.layer == WorkspaceLayer::Tiling
+                    && workspace
+                        .focused_container()
+                        .and_then(Container::focused_window)
+                        .is_some_and(|window| window.hwnd == hwnd);
+                workspace.remove_window_from_layout(hwnd, focus_stack)?;
+
+                // Updating an empty workspace through the window manager focuses the desktop.
                 if idx == focused {
-                    workspace.remove_window(hwnd)?;
                     return self.update_focused_workspace(false, false);
                 }
-
-                // Neither a newly exposed stack member nor the desktop should take focus.
-                workspace.detach_window(hwnd)?;
                 return monitor.update_focused_workspace(offset);
             }
         }
@@ -3981,32 +3986,41 @@ mod tests {
     }
 
     #[test]
-    fn minimize_on_another_monitor_updates_only_the_owner() {
-        let (mut wm, _context) = setup_window_manager();
-        for id in 1..=2 {
-            let mut m = Monitor::placeholder();
-            m.work_area_size.right = 1920;
-            m.work_area_size.bottom = 1080;
+    fn test_minimize_retiles_owner_before_or_after_focus_moves() {
+        // Minimize first, focus another monitor first, or focus a sibling first.
+        for (monitor_idx, container_idx) in [(1, 2), (0, 2), (1, 1)] {
+            let (mut wm, _context) = setup_window_manager();
+            let mut other = Monitor::placeholder();
+            other.workspaces_mut().push_back(Workspace::default());
+            wm.monitors_mut().push_back(other.clone());
+
+            let mut owner = Monitor::placeholder();
+            owner.work_area_size.right = 1920;
+            owner.work_area_size.bottom = 1080;
             let mut ws = Workspace::default();
-            ws.new_container_for_window(Window::from(id));
-            m.workspaces_mut().push_back(ws);
-            wm.monitors_mut().push_back(m);
+            for hwnd in 1..=3 {
+                ws.new_container_for_window(Window::from(hwnd));
+            }
+            ws.focus_container(container_idx);
+            owner.workspaces_mut().push_back(ws);
+            wm.monitors_mut().push_back(owner);
+            wm.focus_monitor(monitor_idx).unwrap();
+
+            wm.remove_minimized_window(3).unwrap();
+
+            assert_eq!(wm.focused_monitor_idx(), monitor_idx);
+            assert_eq!(wm.monitors()[0], other);
+            let owner = wm.focused_workspace_for_monitor_idx(1).unwrap();
+            assert_eq!(owner.globals.work_area, wm.monitors()[1].work_area_size);
+            assert_eq!(owner.containers().len(), 2);
+            assert_eq!(owner.resize_dimensions.len(), 2);
+            assert!(!owner.contains_window(3));
+            assert_eq!(owner.focused_container_idx(), 1);
+
+            let after = wm.monitors.clone();
+            wm.remove_minimized_window(3).unwrap();
+            assert_eq!(wm.monitors, after);
         }
-        let active = wm.monitors()[0].clone();
-        wm.focused_workspace_for_monitor_idx_mut(1)
-            .unwrap()
-            .new_container_for_window(Window::from(3));
-
-        wm.remove_minimized_window(2).unwrap();
-        wm.remove_minimized_window(2).unwrap();
-
-        assert_eq!(wm.focused_monitor_idx(), 0);
-        assert_eq!(wm.monitors()[0], active);
-        let owner = wm.focused_workspace_for_monitor_idx(1).unwrap();
-        assert_eq!(owner.globals.work_area, wm.monitors()[1].work_area_size);
-        assert_eq!(owner.containers().len(), 1);
-        assert_eq!(owner.resize_dimensions.len(), 1);
-        assert!(owner.contains_window(3));
     }
 
     #[test]
