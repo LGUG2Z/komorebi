@@ -8,6 +8,8 @@ use komorebi_client::replace_env_in_path;
 use komorebi_client::splash;
 mod pan;
 
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs::File;
 use std::fs::OpenOptions;
 use std::io;
@@ -15,6 +17,7 @@ use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Write;
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -26,6 +29,7 @@ use clap::Parser;
 use clap::ValueEnum;
 use color_eyre::eyre;
 use color_eyre::eyre::OptionExt;
+use color_eyre::eyre::WrapErr;
 use color_eyre::eyre::bail;
 use fs_tail::TailedFile;
 use komorebi_client::AppSpecificConfigurationPath;
@@ -2535,19 +2539,9 @@ fn main() -> eyre::Result<()> {
             }
 
             if !running {
-                println!("\nRunning komorebi.exe directly for detailed error output\n");
-                if let Some(config) = args.config {
-                    if let Ok(output) = Command::new("komorebi.exe")
-                        .arg(format!("'--config=\"{}\"'", config.display()))
-                        .output()
-                    {
-                        println!("{}", String::from_utf8(output.stderr)?);
-                    }
-                } else if let Ok(output) = Command::new("komorebi.exe").output() {
-                    println!("{}", String::from_utf8(output.stderr)?);
-                }
-
-                return Ok(());
+                eprintln!("\nRunning {exec} directly for detailed error output\n");
+                let direct_args = build_engine_args(&args);
+                return run_engine_fallback(OsStr::new(exec), &direct_args, &mut io::stderr());
             }
 
             if args.whkd {
@@ -3529,4 +3523,225 @@ fn remove_transparency(hwnd: isize) {
 fn restore_window(hwnd: isize) {
     show_window(HWND(hwnd as *mut core::ffi::c_void), SW_RESTORE);
     remove_transparency(hwnd);
+}
+
+fn build_engine_args(args: &Start) -> Vec<OsString> {
+    let mut argv = Vec::new();
+
+    if let Some(config) = &args.config {
+        argv.push(OsString::from("--config"));
+        argv.push(dunce::simplified(config).as_os_str().to_os_string());
+    }
+
+    if args.ffm {
+        argv.push(OsString::from("--ffm"));
+    }
+
+    if args.await_configuration {
+        argv.push(OsString::from("--await-configuration"));
+    }
+
+    if let Some(port) = args.tcp_port {
+        argv.push(OsString::from("--tcp-port"));
+        argv.push(OsString::from(port.to_string()));
+    }
+
+    if args.clean_state {
+        argv.push(OsString::from("--clean-state"));
+    }
+
+    argv
+}
+
+fn run_engine_fallback(
+    exec: &OsStr,
+    args: &[OsString],
+    stderr_out: &mut impl Write,
+) -> eyre::Result<()> {
+    let output = Command::new(exec)
+        .args(args)
+        .output()
+        .wrap_err_with(|| format!("failed to run {} directly", Path::new(exec).display()))?;
+
+    if !output.stderr.is_empty() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        write!(stderr_out, "{stderr}")?;
+        if !stderr.ends_with('\n') {
+            writeln!(stderr_out)?;
+        }
+    }
+
+    if !output.status.success() {
+        match output.status.code() {
+            Some(code) => bail!(
+                "{} failed to start (exit code {code})",
+                Path::new(exec).display()
+            ),
+            None => bail!("{} failed to start", Path::new(exec).display()),
+        }
+    }
+
+    bail!(
+        "{} did not remain running after retries",
+        Path::new(exec).display()
+    );
+}
+
+#[cfg(test)]
+mod start_fallback_tests {
+    use super::Start;
+    use super::build_engine_args;
+    use super::run_engine_fallback;
+
+    use std::ffi::OsStr;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn empty_start() -> Start {
+        Start {
+            ffm: false,
+            config: None,
+            await_configuration: false,
+            tcp_port: None,
+            whkd: false,
+            ahk: false,
+            bar: false,
+            masir: false,
+            clean_state: false,
+        }
+    }
+
+    #[test]
+    fn build_engine_args_passes_config_and_flags_without_literal_quotes() {
+        let mut args = empty_start();
+        args.config = Some(PathBuf::from(r"C:\Temp\my config\komorebi.json"));
+        args.ffm = true;
+        args.await_configuration = true;
+        args.tcp_port = Some(9999);
+        args.clean_state = true;
+
+        let argv = build_engine_args(&args);
+
+        assert_eq!(
+            argv,
+            vec![
+                OsString::from("--config"),
+                OsString::from(r"C:\Temp\my config\komorebi.json"),
+                OsString::from("--ffm"),
+                OsString::from("--await-configuration"),
+                OsString::from("--tcp-port"),
+                OsString::from("9999"),
+                OsString::from("--clean-state"),
+            ]
+        );
+    }
+
+    #[test]
+    fn build_engine_args_omits_non_engine_flags() {
+        let mut args = empty_start();
+        args.whkd = true;
+        args.ahk = true;
+        args.bar = true;
+        args.masir = true;
+
+        assert!(build_engine_args(&args).is_empty());
+    }
+
+    #[test]
+    fn run_engine_fallback_captures_stderr_and_returns_error_on_nonzero_exit() {
+        let mut captured = Vec::new();
+        let args = vec![
+            OsString::from("/C"),
+            OsString::from("echo config error 1>&2 & exit /B 2"),
+        ];
+
+        let err = run_engine_fallback(OsStr::new("cmd.exe"), &args, &mut captured)
+            .expect_err("non-zero child exit must fail komorebic start");
+
+        assert!(
+            err.to_string().contains("exit code 2"),
+            "unexpected error: {err}"
+        );
+        let stderr_text = String::from_utf8(captured).expect("valid utf-8");
+        assert!(
+            stderr_text.contains("config error"),
+            "expected child stderr to be forwarded, got: {stderr_text:?}"
+        );
+        assert!(stderr_text.ends_with('\n'));
+    }
+
+    #[test]
+    fn run_engine_fallback_returns_error_even_if_child_exits_zero() {
+        let mut captured = Vec::new();
+        let args = vec![OsString::from("/C"), OsString::from("exit /B 0")];
+
+        let err = run_engine_fallback(OsStr::new("cmd.exe"), &args, &mut captured)
+            .expect_err("fallback after failed retries must not return Ok");
+
+        assert!(
+            err.to_string().contains("did not remain running"),
+            "unexpected error: {err}"
+        );
+        assert!(captured.is_empty());
+    }
+
+    #[test]
+    fn run_engine_fallback_returns_error_when_executable_is_missing() {
+        let mut captured = Vec::new();
+
+        let err = run_engine_fallback(
+            OsStr::new("nonexistent_komorebi_binary_1791.exe"),
+            &[],
+            &mut captured,
+        )
+        .expect_err("missing executable must return Err");
+
+        assert!(
+            err.to_string().contains("failed to run"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn run_engine_fallback_passes_exact_argv_to_stub_child() {
+        let mut start = empty_start();
+        start.config = Some(PathBuf::from(r"C:\Temp\my config\example.json"));
+        start.clean_state = true;
+        let engine_argv = build_engine_args(&start);
+
+        let script_path =
+            std::env::temp_dir().join(format!("komorebic_test_stub_{}.ps1", std::process::id()));
+        std::fs::write(
+            &script_path,
+            "foreach ($a in $args) { [Console]::Error.WriteLine(\"ARG=$a\") }\nexit 2\n",
+        )
+        .expect("write stub script");
+
+        let mut child_args = vec![
+            OsString::from("-NoProfile"),
+            OsString::from("-ExecutionPolicy"),
+            OsString::from("Bypass"),
+            OsString::from("-File"),
+            script_path.as_os_str().to_os_string(),
+        ];
+        child_args.extend(engine_argv);
+
+        let mut captured = Vec::new();
+        let res = run_engine_fallback(OsStr::new("powershell.exe"), &child_args, &mut captured);
+        let _ = std::fs::remove_file(&script_path);
+
+        let err = res.expect_err("stub child exited with code 2");
+        assert!(err.to_string().contains("exit code 2"));
+
+        let stderr_text = String::from_utf8(captured).expect("valid utf-8");
+        let received: Vec<&str> = stderr_text.lines().map(str::trim).collect();
+        assert_eq!(
+            received,
+            vec![
+                "ARG=--config",
+                r"ARG=C:\Temp\my config\example.json",
+                "ARG=--clean-state",
+            ]
+        );
+    }
 }
