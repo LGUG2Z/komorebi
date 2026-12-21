@@ -43,7 +43,11 @@ use windows::Win32::Graphics::Dwm::DWM_BB_ENABLE;
 use windows::Win32::Graphics::Dwm::DWM_BLURBEHIND;
 use windows::Win32::Graphics::Dwm::DwmEnableBlurBehindWindow;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+use windows::Win32::Graphics::Gdi::BLACK_BRUSH;
 use windows::Win32::Graphics::Gdi::CreateRectRgn;
+use windows::Win32::Graphics::Gdi::DeleteObject;
+use windows::Win32::Graphics::Gdi::GetStockObject;
+use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
@@ -291,7 +295,8 @@ impl Border {
             hInstance: h_module.into(),
             lpszClassName: class_name,
             lpfnWndProc: Some(Self::callback),
-            hbrBackground: WindowsApi::create_solid_brush(0),
+            // A border class may already exist when its window is recreated.
+            hbrBackground: unsafe { HBRUSH(GetStockObject(BLACK_BRUSH).0) },
             ..Default::default()
         };
 
@@ -369,6 +374,10 @@ impl Border {
             }
 
             let _ = DwmEnableBlurBehindWindow(border.hwnd(), &bh);
+            // DWM borrows the region only for the duration of the call.
+            if !hrgn.is_invalid() {
+                let _ = DeleteObject(hrgn.into());
+            }
         }
 
         border.update_brushes()?;
