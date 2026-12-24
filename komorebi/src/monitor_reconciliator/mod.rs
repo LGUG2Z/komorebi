@@ -888,6 +888,7 @@ where
                                                 workspace_index: j,
                                                 matching_rule: r.clone(),
                                                 initial_only: false,
+                                                workspace_name: workspace.name.clone(),
                                             });
                                         }
                                     }
@@ -903,6 +904,7 @@ where
                                                 workspace_index: j,
                                                 matching_rule: r.clone(),
                                                 initial_only: true,
+                                                workspace_name: workspace.name.clone(),
                                             });
                                         }
                                     }

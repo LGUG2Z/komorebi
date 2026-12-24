@@ -455,6 +455,7 @@ impl WindowManager {
                         matching_strategy: Some(MatchingStrategy::Legacy),
                     }),
                     initial_only: true,
+                    workspace_name: None,
                 };
 
                 if !workspace_rules.contains(&workspace_matching_rule) {
@@ -475,6 +476,7 @@ impl WindowManager {
                             matching_strategy: Some(MatchingStrategy::Legacy),
                         }),
                         initial_only: true,
+                        workspace_name: Some(workspace.to_string()),
                     };
 
                     if !workspace_rules.contains(&workspace_matching_rule) {
@@ -493,6 +495,7 @@ impl WindowManager {
                         matching_strategy: Some(MatchingStrategy::Legacy),
                     }),
                     initial_only: false,
+                    workspace_name: None,
                 };
 
                 if !workspace_rules.contains(&workspace_matching_rule) {
@@ -513,6 +516,7 @@ impl WindowManager {
                             matching_strategy: Some(MatchingStrategy::Legacy),
                         }),
                         initial_only: false,
+                        workspace_name: Some(workspace.to_string()),
                     };
 
                     if !workspace_rules.contains(&workspace_matching_rule) {
@@ -633,6 +637,11 @@ impl WindowManager {
                                 }
                                 ApplicationIdentifier::Title => {
                                     if window.title()? == *id {
+                                        hwnds_to_purge.push((i, window.hwnd));
+                                    }
+                                }
+                                ApplicationIdentifier::AppUserModelId => {
+                                    if window.app_user_model_id().ok().as_ref() == Some(id) {
                                         hwnds_to_purge.push((i, window.hwnd));
                                     }
                                 }

@@ -410,6 +410,10 @@ pub enum ApplicationIdentifier {
     /// Executable path
     #[serde(alias = "path")]
     Path,
+    /// (custom) Window AppUserModelID, e.g. a Chrome profile: "Chrome" (Default),
+    /// "Chrome.UserData.Profile1" ("Profile 1")
+    #[serde(alias = "app_user_model_id")]
+    AppUserModelId,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize, Display, EnumString, ValueEnum)]
