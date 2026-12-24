@@ -667,6 +667,19 @@ impl WindowManager {
                                 window.hide();
                             }
                         }
+
+                        // custom: enforce_workspace_rules() at the top of process_event runs
+                        // before this window is managed, so a rule for it would only apply on
+                        // the next event; enforce again now that it is in the focused workspace
+                        if let Some((window, target_monitor_idx, target_workspace_idx)) =
+                            self.enforce_workspace_rules()?
+                        {
+                            self.follow_window_to_workspace(
+                                window,
+                                target_monitor_idx,
+                                target_workspace_idx,
+                            )?;
+                        }
                     }
                 }
             }
