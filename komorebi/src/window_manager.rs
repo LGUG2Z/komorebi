@@ -778,6 +778,12 @@ impl WindowManager {
             }
         }
 
+        // custom: keep a single operation per window (the first matching rule wins); with two
+        // matching rules the second removal fails after the first one already took the window
+        // out of its workspace, leaving it hidden and unmanaged
+        let mut seen_hwnds = HashSet::new();
+        to_move.retain(|op| seen_hwnds.insert(op.hwnd));
+
         // Only retain operations where the target is not the current workspace
         to_move.retain(|op| !op.is_target(focused_monitor_idx, focused_workspace_idx));
         // Only retain operations where the rule has not already been enforced
