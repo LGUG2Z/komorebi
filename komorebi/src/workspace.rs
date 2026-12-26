@@ -1825,14 +1825,11 @@ impl Workspace {
 
         let container = self
             .monocle_container
-            .as_ref()
+            .take()
             .ok_or_eyre("there is no monocle container")?;
 
-        let container = container.clone();
-        if restore_idx >= self.containers().len() {
-            self.containers_mut()
-                .resize(restore_idx, Container::default());
-        }
+        // others may have gone in the meantime, leaving the old index out of range
+        let restore_idx = restore_idx.min(self.containers().len());
 
         // we shouldn't use insert_container_at_index here because it doesn't make sense for
         // monocle and maximized toggles which take over the whole screen before being reinserted
@@ -1843,7 +1840,6 @@ impl Workspace {
             .ok_or_eyre("there is no container")?
             .load_focused_window();
 
-        self.monocle_container = None;
         self.monocle_container_restore_idx = None;
 
         Ok(())
@@ -1946,11 +1942,8 @@ impl Workspace {
             .ok_or_eyre("there is no monocle container")?;
 
         let window = *window;
-        if !self.containers().is_empty() && restore_idx > self.containers().len().saturating_sub(1)
-        {
-            self.containers_mut()
-                .resize(restore_idx, Container::default());
-        }
+        // others may have gone in the meantime, leaving the old index out of range
+        let restore_idx = restore_idx.min(self.containers().len());
 
         let mut container = Container::default();
         container.windows_mut().push_back(window);
@@ -2929,5 +2922,34 @@ mod tests {
             assert_eq!(visible_windows[1].unwrap().hwnd, 100);
             assert_eq!(visible_windows[2].unwrap().hwnd, 300);
         }
+    }
+
+    #[test]
+    fn test_reintegrate_maximized_window_when_the_others_are_gone() {
+        let mut ws = Workspace {
+            maximized_window: Some(Window::from(1)),
+            maximized_window_restore_idx: Some(1),
+            ..Default::default()
+        };
+
+        ws.reintegrate_maximized_window().unwrap();
+
+        assert_eq!(ws.containers().len(), 1);
+        assert_eq!(ws.focused_container_idx(), 0);
+    }
+
+    #[test]
+    fn test_reintegrate_monocle_container_when_the_others_are_gone() {
+        let mut ws = Workspace {
+            monocle_container: Some(Container::default()),
+            monocle_container_restore_idx: Some(2),
+            ..Default::default()
+        };
+
+        ws.reintegrate_monocle_container().unwrap();
+
+        // no empty placeholders, which `update` would strip and leave focus out of bounds
+        assert_eq!(ws.containers().len(), 1);
+        assert_eq!(ws.focused_container_idx(), 0);
     }
 }
