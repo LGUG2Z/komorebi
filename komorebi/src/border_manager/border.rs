@@ -763,10 +763,18 @@ impl Border {
 /// Tell a border, from any thread, that the animation has a rect for it to
 /// draw, which it takes with `border_manager::take_animated_rect`.
 pub fn post_animated_rect(border_hwnd: isize) {
+    post_border_message(border_hwnd, WM_ANIMATE_RECT);
+}
+
+pub fn post_location_change(border_hwnd: isize) {
+    post_border_message(border_hwnd, EVENT_OBJECT_LOCATIONCHANGE);
+}
+
+fn post_border_message(border_hwnd: isize, message: u32) {
     let _ = unsafe {
         PostMessageW(
             Option::from(HWND(border_hwnd as *mut std::ffi::c_void)),
-            WM_ANIMATE_RECT,
+            message,
             WPARAM(0),
             LPARAM(0),
         )

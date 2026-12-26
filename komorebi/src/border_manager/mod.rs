@@ -127,8 +127,13 @@ pub fn set_ghosted(hwnd: isize, ghosted: bool) {
         // looked up once here, and not for every frame of the animation
         let border = window_border(hwnd).map(|border| border.border_hwnd);
         GHOSTED.lock().insert(hwnd, border);
-    } else if let Some(Some(border)) = GHOSTED.lock().remove(&hwnd) {
-        ANIMATED_RECTS.lock().remove(&border);
+    } else if let Some(Some(border)) = GHOSTED.lock().remove(&hwnd)
+        && ANIMATED_RECTS.lock().remove(&border).is_some()
+    {
+        // The border thread has not taken the last frame. It may have ignored
+        // the window's location change while the ghost was moving, so ask it
+        // to read the window again rather than leave it a frame behind.
+        border::post_location_change(border);
     }
 }
 
@@ -1234,6 +1239,59 @@ mod tests {
         // and what the border draws is the newest, after which it is told again
         assert_eq!(pending.remove(&7).map(|rect| rect.left), Some(3));
         assert!(queue_animated_rect(&mut pending, 7, rect(4)));
+    }
+
+    #[test]
+    fn a_border_that_missed_the_last_frame_is_told_to_follow_the_window()
+    -> windows::core::Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::CreateWindowExW;
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        use windows::Win32::UI::WindowsAndMessaging::EVENT_OBJECT_LOCATIONCHANGE;
+        use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
+        use windows::Win32::UI::WindowsAndMessaging::MSG;
+        use windows::Win32::UI::WindowsAndMessaging::PM_REMOVE;
+        use windows::Win32::UI::WindowsAndMessaging::PeekMessageW;
+        use windows::core::w;
+
+        // A message-only window lets us delay the border thread without a timer or a desktop.
+        let window = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!(""),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }?;
+        let border = window.0 as isize;
+        let source = 0x7e57_0005;
+        GHOSTED.lock().insert(source, Some(border));
+
+        animate_to(source, crate::core::Rect::default());
+        set_ghosted(source, false);
+
+        let mut msg = MSG::default();
+        let follows_window = unsafe {
+            let received = PeekMessageW(
+                &mut msg,
+                Some(window),
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                PM_REMOVE,
+            );
+            DestroyWindow(window)?;
+            received.as_bool()
+        };
+        assert!(take_animated_rect(border).is_none());
+        assert!(follows_window);
+        Ok(())
     }
 
     #[test]
